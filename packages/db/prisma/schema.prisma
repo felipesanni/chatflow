@@ -290,6 +290,7 @@ model Ticket {
   scheduledMessages    ScheduledMessage[]
   hiddenForUsers       TicketGroupHiddenUser[]
   automationExecutionDedupes AutomationExecutionDedupe[]
+  whatsAppClickAttributions WhatsAppClickAttribution[]
 
   @@index([status, lastMessageAt(sort: Desc)])
   @@index([status, isGroup, lastMessageAt(sort: Desc)])
@@ -312,6 +313,24 @@ model TicketGroupHiddenUser {
   @@id([ticketId, userId])
   @@index([userId])
   @@map("ticket_group_hidden_users")
+}
+
+model WhatsAppClickAttribution {
+  clickId     String   @id @map("click_id") @db.Uuid
+  buttonId    String   @map("button_id")
+  entryPage   String   @map("entry_page")
+  clickPage   String   @map("click_page")
+  firstTouch  Json     @map("first_touch") @db.JsonB
+  lastTouch   Json     @map("last_touch") @db.JsonB
+  occurredAt  DateTime @map("occurred_at")
+  receivedAt  DateTime @default(now()) @map("received_at")
+  ticketId    String?  @map("ticket_id") @db.Uuid
+  matchedAt   DateTime? @map("matched_at")
+  ticket      Ticket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([receivedAt])
+  @@index([ticketId, receivedAt])
+  @@map("whatsapp_click_attributions")
 }
 
 model Automation {
@@ -403,6 +422,7 @@ model TicketMessage {
   body             String?
   senderNameSnapshot String?          @map("sender_name_snapshot")
   rawPayload       Json?              @map("raw_payload")
+  attributionClickId String?           @map("attribution_click_id") @db.Uuid
   replyToMessageId String?            @map("reply_to_message_id") @db.Uuid
   deliveredAt      DateTime?          @map("delivered_at")
   readAt           DateTime?          @map("read_at")
@@ -416,6 +436,7 @@ model TicketMessage {
   scheduledReplies ScheduledMessage[] @relation("scheduled_message_reply_to")
 
   @@index([ticketId, createdAt(sort: Asc)])
+  @@index([attributionClickId])
   @@index([externalMessageId])
   @@map("ticket_messages")
 }
@@ -522,3 +543,4 @@ model QueueAgent {
   @@id([queueId, agentId])
   @@map("queue_agents")
 }
+
