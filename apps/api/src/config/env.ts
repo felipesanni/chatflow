@@ -16,6 +16,8 @@ const envSchema = z.object({
   REDIS_URL: z.string().min(1).optional(),
   QUEUE_WEBHOOK_CONCURRENCY: z.coerce.number().int().positive().default(4),
   SESSION_SECRET: z.string().min(8),
+  SITE_ATTRIBUTION_HMAC_SECRET: z.string().optional(),
+  WHATSAPP_ATTRIBUTION_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90),
   WEB_APP_URL: z.string().url(),
   WEB_PUSH_VAPID_PUBLIC_KEY: z.string().min(1).optional(),
   WEB_PUSH_VAPID_PRIVATE_KEY: z.string().min(1).optional(),
@@ -33,6 +35,13 @@ export function loadEnv(): AppEnv {
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
     throw new Error(`Invalid API environment: ${issues}`);
+  }
+
+  if (
+    parsed.data.SITE_ATTRIBUTION_HMAC_SECRET !== undefined
+    && Buffer.byteLength(parsed.data.SITE_ATTRIBUTION_HMAC_SECRET, 'utf8') < 32
+  ) {
+    throw new Error('Invalid API environment: SITE_ATTRIBUTION_HMAC_SECRET must contain at least 32 bytes.');
   }
 
   if (parsed.data.NODE_ENV === 'production') {
@@ -66,3 +75,4 @@ export function loadEnv(): AppEnv {
 
   return parsed.data;
 }
+
