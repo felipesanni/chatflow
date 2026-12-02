@@ -8,6 +8,7 @@ import { queuesPlugin } from './plugins/queues.js';
 import { realtimePlugin } from './plugins/realtime.js';
 import { evolutionSocketsPlugin } from './plugins/evolution-sockets.js';
 import { automationsRuntimePlugin } from './plugins/automations-runtime.js';
+import { whatsappAttributionRuntimePlugin } from './plugins/whatsapp-attribution-runtime.js';
 import { ensureBootstrapAdmin } from './lib/bootstrap-admin.js';
 import { ensureOperationalSchema } from './lib/ensure-operational-schema.js';
 import { createEvolutionDebugMonitor } from './lib/evolution-debug.js';
@@ -22,6 +23,7 @@ import { ticketRoutes } from './modules/tickets/routes.js';
 import { messageRoutes } from './modules/messages/routes.js';
 import { scheduledMessageRoutes } from './modules/scheduled-messages/routes.js';
 import { whatsappRoutes } from './modules/whatsapp/routes.js';
+import { whatsappAttributionRoutes } from './modules/whatsapp/attribution-routes.js';
 import { apiAccessRoutes } from './modules/api-access/routes.js';
 import { externalRoutes } from './modules/external/routes.js';
 import { mcpRoutes } from './modules/mcp/routes.js';
@@ -58,6 +60,7 @@ export async function buildApp() {
   await ensureBootstrapAdmin(app, env);
   await app.register(evolutionSocketsPlugin);
   await app.register(automationsRuntimePlugin);
+  await app.register(whatsappAttributionRuntimePlugin);
 
   await app.register(healthRoutes, { prefix: '/api' });
   await app.register(dashboardRoutes, { prefix: '/api' });
@@ -70,6 +73,7 @@ export async function buildApp() {
   await app.register(messageRoutes, { prefix: '/api' });
   await app.register(scheduledMessageRoutes, { prefix: '/api' });
   await app.register(whatsappRoutes, { prefix: '/api' });
+  await app.register(whatsappAttributionRoutes, { prefix: '/api' });
   await app.register(apiAccessRoutes, { prefix: '/api' });
   await app.register(externalRoutes, { prefix: '/api' });
   await app.register(mcpRoutes, { prefix: '/api' });
@@ -141,3 +145,4 @@ export async function buildApp() {
 
   return app;
 }
+
