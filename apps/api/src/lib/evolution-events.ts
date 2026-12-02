@@ -8,6 +8,10 @@ import { fetchEvolutionGroupName, fetchEvolutionProfilePictureUrl } from './evol
 import { notifyInboundTicketMessage } from './inbound-notifications.js';
 import { processAutomationMessageReceived } from './automations-engine.js';
 import {
+  attachWhatsAppAttributionToTicket,
+  extractWhatsAppAttributionMarker,
+} from './whatsapp-attribution.js';
+import {
   buildActiveTicketIdentityWhere,
   buildTicketAliasCandidates,
   buildTicketChatIdentity,
@@ -553,10 +557,17 @@ interface ProcessEvolutionEventParams {
 }
 
 export async function processEvolutionEvent(app: FastifyInstance, params: ProcessEvolutionEventParams) {
-  const parsed = parseEvolutionPayload(params.payload, {
+  const rawParsed = parseEvolutionPayload(params.payload, {
     event: params.event ?? undefined,
     instanceName: params.instanceName ?? undefined,
   });
+  const correlation = !rawParsed.fromMe && !rawParsed.isGroup && rawParsed.contentType === 'text'
+    ? extractWhatsAppAttributionMarker(rawParsed.body)
+    : { body: rawParsed.body, clickId: null };
+  const attributionClickId = correlation.clickId;
+  const parsed = correlation.clickId
+    ? { ...rawParsed, body: correlation.body }
+    : rawParsed;
 
   const instance = parsed.instanceName
     ? await app.prisma.whatsAppInstance.findFirst({
@@ -1363,6 +1374,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           direction: parsed.fromMe ? 'outbound' : 'inbound',
           contentType: parsed.contentType,
           body: parsed.body,
+          attributionClickId,
           senderNameSnapshot: parsed.pushName ?? parsed.phone ?? parsed.remoteJid,
           rawPayload: parsed.rawPayload as Prisma.InputJsonValue,
           replyToMessageId: replyToMessage?.id ?? null,
@@ -1397,6 +1409,10 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
     });
 
     if (createdMessage) {
+      if (attributionClickId) {
+        await attachWhatsAppAttributionToTicket(app, attributionClickId, ticket.id);
+      }
+
       app.io.emit('message.created', {
         ticketId: ticket.id,
         messageId: createdMessage.id,
@@ -1451,3 +1467,4 @@ export function pickEvolutionIncomingSecret(headers: Record<string, unknown>, qu
     ?? pickHeaderSecret(headers['x-chatflow-secret'])
     ?? (typeof query.secret === 'string' ? query.secret : null);
 }
+
