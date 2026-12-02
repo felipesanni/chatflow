@@ -604,6 +604,36 @@ const operationalStatements = [
     );
   `,
   `
+    ALTER TABLE ticket_messages
+      ADD COLUMN IF NOT EXISTS attribution_click_id UUID;
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS ticket_messages_attribution_click_id_idx
+      ON ticket_messages(attribution_click_id);
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS whatsapp_click_attributions (
+      click_id UUID PRIMARY KEY,
+      button_id TEXT NOT NULL,
+      entry_page TEXT NOT NULL,
+      click_page TEXT NOT NULL,
+      first_touch JSONB NOT NULL,
+      last_touch JSONB NOT NULL,
+      occurred_at TIMESTAMPTZ NOT NULL,
+      received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ticket_id UUID REFERENCES tickets(id) ON DELETE SET NULL,
+      matched_at TIMESTAMPTZ
+    );
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS whatsapp_click_attributions_received_at_idx
+      ON whatsapp_click_attributions(received_at);
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS whatsapp_click_attributions_ticket_id_received_at_idx
+      ON whatsapp_click_attributions(ticket_id, received_at);
+  `,
+  `
     CREATE TABLE IF NOT EXISTS ticket_chat_aliases (
       id UUID PRIMARY KEY,
       whatsapp_instance_id UUID NOT NULL REFERENCES whatsapp_instances(id) ON DELETE CASCADE,
@@ -736,3 +766,4 @@ export async function ensureOperationalSchema(app: FastifyInstance) {
     await app.prisma.$executeRawUnsafe(statement);
   }
 }
+
