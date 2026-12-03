@@ -10,10 +10,13 @@ Configure `SITE_ATTRIBUTION_JWKS_URL=https://sermst.com.br/.well-known/chatflow-
 
 ## Rede e proxy
 
-O proxy público da Cloudflare é opcional para o funcionamento da atribuição. A comunicação Site → ChatFlow deve usar o hostname privado do serviço Easypanel quando ambos estiverem na mesma rede; esse tráfego não depende dos IPs de saída da Cloudflare. O Traefik do Easypanel continua atendendo os domínios HTTPS públicos existentes.
+O receptor Site → ChatFlow deve usar o hostname privado do Easypanel quando ambos estiverem na mesma rede. Essa comunicação não passa pela Cloudflare nem depende dos IPs de saída dela. O Traefik continua sendo a entrada pública para os domínios HTTPS já publicados.
 
-A rota pública do Site ainda passa pelos middlewares do gateway. Nesta instalação, a allowlist `sermst-click-cloudflare-only` contém faixas estáticas da Cloudflare e o rate limit `sermst-whatsapp-click-limit` usa `CF-Connecting-IP` (média 60/minuto, rajada 20). A lista fixa pode ficar desatualizada se a Cloudflare alterar os CIDRs publicados. Não remova a proteção sem uma alternativa validada; para eliminar a manutenção manual, automatize a sincronização das faixas ou migre a entrada pública para uma solução validada sem allowlist estática.
+A rota de cliques do navegador está no Site, não no ChatFlow. A configuração atual observada no gateway do Site usa uma allowlist estática de faixas Cloudflare (`sermst-click-cloudflare-only`) e limita pelo cabeçalho `CF-Connecting-IP` (`sermst-whatsapp-click-limit`, média 60/minuto, rajada 20). Essa dependência pode bloquear tráfego quando as faixas mudarem; o cabeçalho só é confiável quando a origem aceita tráfego exclusivamente do proxy confiável.
 
+Para evitar manutenção de faixas rotativas, o caminho direto é DNS-only até o Traefik do Easypanel e limite pelo endereço real da conexão. Antes de alterar DNS, valide TLS direto, firewall e a privacidade da porta interna 3000. DNS-only remove a proteção de proxy/CDN/WAF da Cloudflare para esses domínios. Se a Cloudflare continuar como proxy, automatize a sincronização e confiança das faixas oficiais; uma allowlist estática não atende à rotação sem intervenção manual.
+
+O endpoint de atribuição do ChatFlow deve ficar privado na rede do Easypanel sempre que possível. A API valida assinatura Ed25519, timestamp, tamanho do corpo e deduplicação mesmo quando o tráfego usa HTTPS público.
 ## Associação e retenção
 
 Quando a primeira mensagem contém o marcador invisível correspondente, o ChatFlow o remove do texto exibido, grava o `click_id` na mensagem e associa a atribuição ao ticket. O clique e a mensagem podem chegar em qualquer ordem. O marcador só deve ser ativado depois de confirmar que esta versão implantada extrai e remove o código corretamente.
