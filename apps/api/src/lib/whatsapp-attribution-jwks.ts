@@ -115,6 +115,13 @@ export class SiteAttributionJwksClient {
     }
 
     if (!knownKey) {
+      // Requests that arrive while a rotation refresh is in flight should
+      // share it; returning null here would reject concurrent first events.
+      if (this.refreshPromise) {
+        await this.refreshPromise.catch(() => undefined);
+        return this.keys.get(keyId) ?? null;
+      }
+
       const interval = this.options.unknownKeyRefreshIntervalMs ?? DEFAULT_UNKNOWN_KEY_REFRESH_INTERVAL_MS;
       if (now - this.lastUnknownKeyRefreshAt < interval) return null;
       this.lastUnknownKeyRefreshAt = now;
@@ -203,3 +210,4 @@ export async function hasValidWhatsAppAttributionEd25519Signature(
     return false;
   }
 }
+
