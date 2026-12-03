@@ -1,9 +1,10 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Transform } from 'node:stream';
 import type { FastifyPluginAsync, FastifyRequest, preParsingHookHandler } from 'fastify';
 import { z } from 'zod';
 import { loadEnv } from '../../config/env.js';
 import { attachWhatsAppAttributionToTicket } from '../../lib/whatsapp-attribution.js';
+import { hasValidWhatsAppAttributionEd25519Signature } from '../../lib/whatsapp-attribution-jwks.js';
+import { hasValidWhatsAppAttributionSignature } from '../../lib/whatsapp-attribution-signature.js';
 
 const BODY_LIMIT_BYTES = 8_192;
 const MAX_TIMESTAMP_AGE_SECONDS = 300;
@@ -83,21 +84,6 @@ const captureRawBody: preParsingHookHandler = (request, _reply, payload, done) =
   done(null, transform);
 };
 
-function hasValidSignature(signatureHeader: string | undefined, timestamp: string, rawBody: Buffer, secret: string) {
-  const match = typeof signatureHeader === 'string'
-    ? /^v1=([0-9a-f]{64})$/iu.exec(signatureHeader)
-    : null;
-  if (!match) return false;
-
-  const provided = Buffer.from(match[1], 'hex');
-  const expected = createHmac('sha256', secret)
-    .update(`${timestamp}.`, 'utf8')
-    .update(rawBody)
-    .digest();
-
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
-}
-
 function isUniqueConstraintError(error: unknown): boolean {
   return typeof error === 'object'
     && error !== null
@@ -114,7 +100,13 @@ export const whatsappAttributionRoutes: FastifyPluginAsync = async (app) => {
     bodyLimit: BODY_LIMIT_BYTES,
     preParsing: captureRawBody,
   }, async (request, reply) => {
-    if (!env.SITE_ATTRIBUTION_HMAC_SECRET) {
+    const acceptedSecrets = [
+      env.SITE_ATTRIBUTION_HMAC_SECRET,
+      env.SITE_ATTRIBUTION_HMAC_SECRET_SECONDARY,
+    ].filter((secret): secret is string => typeof secret === 'string' && secret.length > 0);
+    const jwksUrl = env.SITE_ATTRIBUTION_JWKS_URL;
+
+    if (acceptedSecrets.length === 0 && !jwksUrl) {
       return reply.code(503).send({ message: 'Receptor de atribuição não configurado.' });
     }
 
@@ -125,6 +117,7 @@ export const whatsappAttributionRoutes: FastifyPluginAsync = async (app) => {
 
     const timestamp = getSingleHeader(request.headers['x-site-timestamp']);
     const signature = getSingleHeader(request.headers['x-site-signature']);
+    const keyId = getSingleHeader(request.headers['x-site-key-id']);
     const idempotencyKey = getSingleHeader(request.headers['idempotency-key']);
     const rawBody = rawBodies.get(request);
 
@@ -133,8 +126,14 @@ export const whatsappAttributionRoutes: FastifyPluginAsync = async (app) => {
       || !/^\d{10}$/.test(timestamp)
       || Math.abs(Math.floor(Date.now() / 1_000) - Number(timestamp)) > MAX_TIMESTAMP_AGE_SECONDS
       || !rawBody
-      || !hasValidSignature(signature, timestamp, rawBody, env.SITE_ATTRIBUTION_HMAC_SECRET)
     ) {
+      return reply.code(401).send({ message: 'Autenticação do evento inválida.' });
+    }
+
+    const validSignature = signature?.startsWith('v2=')
+      ? Boolean(jwksUrl && await hasValidWhatsAppAttributionEd25519Signature(signature, keyId, timestamp, rawBody, jwksUrl))
+      : hasValidWhatsAppAttributionSignature(signature, timestamp, rawBody, acceptedSecrets);
+    if (!validSignature) {
       return reply.code(401).send({ message: 'Autenticação do evento inválida.' });
     }
 
@@ -183,4 +182,3 @@ export const whatsappAttributionRoutes: FastifyPluginAsync = async (app) => {
     return reply.code(202).send({ accepted: true, duplicate });
   });
 };
-

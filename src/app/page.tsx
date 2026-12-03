@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import { io, type Socket } from "socket.io-client";
@@ -92,6 +92,37 @@ type TicketItem = {
     targetUserId?: string | null;
   } | null;
 };
+
+type WhatsAppAttributionTouch = {
+  utm_source: string;
+  utm_medium: string;
+  utm_campaign: string;
+  utm_content: string;
+  utm_term: string;
+  origem: string;
+};
+
+type TicketWhatsAppAttribution = {
+  buttonId: string;
+  entryPage: string;
+  clickPage: string;
+  firstTouch: WhatsAppAttributionTouch;
+  lastTouch: WhatsAppAttributionTouch;
+  occurredAt: string;
+  receivedAt: string;
+};
+
+function getWhatsAppAttributionRows(touch: WhatsAppAttributionTouch): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
+    ["Origem", touch.origem],
+    ["Fonte", touch.utm_source],
+    ["Mídia", touch.utm_medium],
+    ["Campanha", touch.utm_campaign],
+    ["Conteúdo", touch.utm_content],
+    ["Termo", touch.utm_term],
+  ];
+  return rows.filter(([, value]) => value.trim().length > 0);
+}
 
 type TicketHistoryItem = {
   id: string;
@@ -2366,6 +2397,9 @@ export default function HomePage() {
   const [queues, setQueues] = React.useState<QueueItem[]>([]);
   const [customers, setCustomers] = React.useState<CustomerItem[]>([]);
   const [selectedTicketCustomer, setSelectedTicketCustomer] = React.useState<CustomerItem | null>(null);
+  const [selectedTicketAttributions, setSelectedTicketAttributions] = React.useState<TicketWhatsAppAttribution[]>([]);
+  const [ticketAttributionLoading, setTicketAttributionLoading] = React.useState(false);
+  const [ticketAttributionError, setTicketAttributionError] = React.useState<string | null>(null);
   const [quickReplies, setQuickReplies] = React.useState<QuickReplyItem[]>([]);
   const [automations, setAutomations] = React.useState<AutomationItem[]>([]);
   const [automationExecutions, setAutomationExecutions] = React.useState<AutomationExecutionItem[]>([]);
@@ -3566,6 +3600,37 @@ export default function HomePage() {
       cancelled = true;
     };
   }, [canViewContacts, customers, selectedTicket?.customerId, selectedTicket?.externalChatId, selectedTicket?.externalContactId, selectedTicket?.id, selectedTicket?.isGroup, showTicketDetails, user?.id]);
+
+  React.useEffect(() => {
+    if (!showTicketDetails || !user || !selectedTicket || selectedTicket.isGroup) {
+      setSelectedTicketAttributions([]);
+      setTicketAttributionError(null);
+      setTicketAttributionLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSelectedTicketAttributions([]);
+    setTicketAttributionError(null);
+    setTicketAttributionLoading(true);
+
+    void apiFetch<{ item?: { whatsAppAttributions?: TicketWhatsAppAttribution[] } }>(`/tickets/${selectedTicket.id}`, { method: "GET" })
+      .then((payload) => {
+        if (!cancelled) setSelectedTicketAttributions(payload.item?.whatsAppAttributions ?? []);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setTicketAttributionError(error instanceof Error ? error.message : "Falha ao carregar a origem da conversa.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTicketAttributionLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTicket?.id, selectedTicket?.isGroup, showTicketDetails, user?.id]);
 
   React.useEffect(() => {
     ticketsRef.current = tickets;
@@ -10946,6 +11011,53 @@ export default function HomePage() {
                             {selectedCustomer.dashboardExcluded ? "Os tickets deste contato não entram nos números do Painel Geral." : "Os tickets deste contato entram normalmente nos números do Painel Geral."}
                           </div>
                         </div>
+                      ) : null}
+                      {!selectedTicket.isGroup ? (
+                        <section className="rounded-2xl border border-sky-200 bg-sky-50/60 px-4 py-4">
+                          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-700">Origem da conversa</div>
+                          {ticketAttributionLoading ? (
+                            <div className="mt-2 text-sm text-slate-500">Carregando atribuição...</div>
+                          ) : ticketAttributionError ? (
+                            <div className="mt-2 text-sm text-rose-600">{ticketAttributionError}</div>
+                          ) : selectedTicketAttributions.length === 0 ? (
+                            <div className="mt-2 text-sm text-slate-500">Nenhuma atribuição vinculada a este ticket.</div>
+                          ) : (
+                            <div className="mt-3 space-y-3">
+                              {selectedTicketAttributions.map((attribution) => (
+                                <div key={`${attribution.buttonId}-${attribution.receivedAt}`} className="rounded-xl border border-sky-100 bg-white p-3">
+                                  <div className="text-xs font-semibold text-slate-600">Clique em {formatDateTime(attribution.occurredAt)}</div>
+                                  <div className="mt-1 break-all text-[11px] text-slate-400">Botão: {attribution.buttonId} · Página: {attribution.clickPage}</div>
+                                  <div className="mt-3">
+                                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Última origem</div>
+                                    {getWhatsAppAttributionRows(attribution.lastTouch).length > 0 ? (
+                                      <div className="mt-1 grid gap-1.5">
+                                        {getWhatsAppAttributionRows(attribution.lastTouch).map(([label, value]) => (
+                                          <div key={`last-${label}`} className="flex justify-between gap-3 text-xs">
+                                            <span className="shrink-0 text-slate-500">{label}</span>
+                                            <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : <div className="mt-1 text-xs text-slate-500">Sem UTMs neste clique.</div>}
+                                  </div>
+                                  <details className="mt-3 border-t border-slate-100 pt-2">
+                                    <summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Ver primeiro acesso</summary>
+                                    {getWhatsAppAttributionRows(attribution.firstTouch).length > 0 ? (
+                                      <div className="mt-2 grid gap-1.5">
+                                        {getWhatsAppAttributionRows(attribution.firstTouch).map(([label, value]) => (
+                                          <div key={`first-${label}`} className="flex justify-between gap-3 text-xs">
+                                            <span className="shrink-0 text-slate-500">{label}</span>
+                                            <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : <div className="mt-2 text-xs text-slate-500">Sem UTMs registradas no primeiro acesso.</div>}
+                                  </details>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </section>
                       ) : null}
                     </div>
                   </div>
