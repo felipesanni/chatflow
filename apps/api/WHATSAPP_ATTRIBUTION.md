@@ -6,7 +6,7 @@ O navegador registra o clique no Site e envia o evento para `https://click.serms
 
 A API valida timestamp e assinatura consultando `SITE_ATTRIBUTION_JWKS_URL`, limita o corpo a 8 KiB e deduplica pelo `click_id`. A atribuição só é retornada pelo `GET /tickets/:ticketId` depois da autorização existente do ticket, e a interface exibe origem e primeiro/último toque.
 
-O receptor Site → ChatFlow pode usar o hostname privado do Easypanel quando a rede e a porta do serviço estiverem comprovadas. Se a comunicação interna continuar indisponível, use o endpoint HTTPS do serviço da API. A requisição é assinada; não publique a porta da API diretamente.
+A rede privada foi validada a partir do container Site: `chatflow_api` resolve e aceita TCP na porta 3333. Configure no Site `CHATFLOW_ATTRIBUTION_ENDPOINT=http://chatflow_api:3333/api/whatsapp/attribution/click`; não publique a porta 3333. O receptor atual da `main` aceita POST HMAC v1; o envio Ed25519 requer publicar o verificador deste PR. Um GET retorna 404 porque o receptor é POST-only, portanto esse GET não testa a aceitação do evento. HTTPS do serviço da API é fallback se a rede interna deixar de funcionar.
 
 ## Rotação de chave
 
