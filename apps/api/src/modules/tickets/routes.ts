@@ -793,6 +793,19 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         currentAgent: true,
         currentQueue: true,
         whatsappInstance: true,
+        whatsAppClickAttributions: {
+          orderBy: { receivedAt: 'desc' },
+          take: 5,
+          select: {
+            buttonId: true,
+            entryPage: true,
+            clickPage: true,
+            firstTouch: true,
+            lastTouch: true,
+            occurredAt: true,
+            receivedAt: true,
+          },
+        },
         events: {
           where: { eventType: { in: ['nudged', 'transferred'] } },
           orderBy: { createdAt: 'desc' },
@@ -838,6 +851,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         currentAgent: ticket.currentAgent,
         currentQueue: ticket.currentQueue ? { ...ticket.currentQueue, color: ticket.currentQueue.color } : null,
         whatsappInstance: ticket.whatsappInstance,
+        whatsAppAttributions: ticket.whatsAppClickAttributions,
         createdAt: ticket.createdAt,
         updatedAt: ticket.updatedAt,
       },

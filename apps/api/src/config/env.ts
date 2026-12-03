@@ -17,6 +17,14 @@ const envSchema = z.object({
   QUEUE_WEBHOOK_CONCURRENCY: z.coerce.number().int().positive().default(4),
   SESSION_SECRET: z.string().min(8),
   SITE_ATTRIBUTION_HMAC_SECRET: z.string().optional(),
+  SITE_ATTRIBUTION_HMAC_SECRET_SECONDARY: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().optional(),
+  ),
+  SITE_ATTRIBUTION_JWKS_URL: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().url().optional(),
+  ),
   WHATSAPP_ATTRIBUTION_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90),
   WEB_APP_URL: z.string().url(),
   WEB_PUSH_VAPID_PUBLIC_KEY: z.string().min(1).optional(),
@@ -37,11 +45,27 @@ export function loadEnv(): AppEnv {
     throw new Error(`Invalid API environment: ${issues}`);
   }
 
-  if (
-    parsed.data.SITE_ATTRIBUTION_HMAC_SECRET !== undefined
-    && Buffer.byteLength(parsed.data.SITE_ATTRIBUTION_HMAC_SECRET, 'utf8') < 32
-  ) {
-    throw new Error('Invalid API environment: SITE_ATTRIBUTION_HMAC_SECRET must contain at least 32 bytes.');
+  for (const [name, secret] of [
+    ['SITE_ATTRIBUTION_HMAC_SECRET', parsed.data.SITE_ATTRIBUTION_HMAC_SECRET],
+    ['SITE_ATTRIBUTION_HMAC_SECRET_SECONDARY', parsed.data.SITE_ATTRIBUTION_HMAC_SECRET_SECONDARY],
+  ] as const) {
+    if (secret !== undefined && Buffer.byteLength(secret, 'utf8') < 32) {
+      throw new Error(`Invalid API environment: ${name} must contain at least 32 bytes.`);
+    }
+  }
+
+  if (parsed.data.SITE_ATTRIBUTION_JWKS_URL) {
+    const jwksUrl = new URL(parsed.data.SITE_ATTRIBUTION_JWKS_URL);
+    if (
+      jwksUrl.pathname !== '/.well-known/chatflow-attribution-jwks.json'
+      || jwksUrl.search
+      || jwksUrl.hash
+      || jwksUrl.username
+      || jwksUrl.password
+      || (parsed.data.NODE_ENV === 'production' && (jwksUrl.protocol !== 'https:' || jwksUrl.hostname !== 'sermst.com.br'))
+    ) {
+      throw new Error('Invalid API environment: SITE_ATTRIBUTION_JWKS_URL must use the Site HTTPS key endpoint.');
+    }
   }
 
   if (parsed.data.NODE_ENV === 'production') {
@@ -75,4 +99,3 @@ export function loadEnv(): AppEnv {
 
   return parsed.data;
 }
-
