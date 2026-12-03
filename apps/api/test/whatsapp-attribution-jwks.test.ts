@@ -73,6 +73,52 @@ test('discovers a rotated Site key by kid without changing ChatFlow configuratio
   );
 });
 
+test('shares one JWKS refresh across concurrent requests for a rotated key', async () => {
+  const first = createTestJwk();
+  const rotated = createTestJwk();
+  let publishedKeys: unknown[] = [first.jwk];
+  let now = 10_000;
+  let fetchCount = 0;
+  let releaseRefresh: (() => void) | undefined;
+  let signalRefreshStarted: (() => void) | undefined;
+  let refreshGate: Promise<void> | null = null;
+  const refreshStarted = new Promise<void>((resolve) => {
+    signalRefreshStarted = resolve;
+  });
+  const client = new SiteAttributionJwksClient({
+    now: () => now,
+    fetchImpl: async () => {
+      fetchCount += 1;
+      if (fetchCount === 2 && refreshGate) {
+        signalRefreshStarted?.();
+        await refreshGate;
+      }
+      return responseFor(publishedKeys);
+    },
+  });
+
+  assert.equal(
+    await hasValidWhatsAppAttributionEd25519Signature(signatureFor(first.privateKey), first.jwk.kid, timestamp, body, url, client),
+    true,
+  );
+  assert.equal(fetchCount, 1);
+
+  publishedKeys = [rotated.jwk, first.jwk];
+  now += 3_000;
+  refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
+
+  const pending = Promise.all(Array.from({ length: 4 }, () => (
+    hasValidWhatsAppAttributionEd25519Signature(signatureFor(rotated.privateKey), rotated.jwk.kid, timestamp, body, url, client)
+  )));
+  await refreshStarted;
+  releaseRefresh?.();
+
+  assert.deepEqual(await pending, [true, true, true, true]);
+  assert.equal(fetchCount, 2);
+});
+
 test('rejects altered bodies, unknown kids, malformed signatures, and invalid JWKS documents', async () => {
   const key = createTestJwk();
   let publishedKeys: unknown[] = [key.jwk];
@@ -106,3 +152,4 @@ test('rejects altered bodies, unknown kids, malformed signatures, and invalid JW
     false,
   );
 });
+
