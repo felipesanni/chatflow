@@ -25,6 +25,16 @@ test('extracts the invisible marker without adding a line break to the message',
   assert.equal(result.body.includes('\r'), false);
 });
 
+test('extracts the marker when WhatsApp removes the trailing separator', () => {
+  const visibleBody = 'Olá! Vim pela Home do site e gostaria de um orçamento';
+  const whatsappBody = visibleBody + markerFor(clickId).slice(0, -1);
+  const result = extractWhatsAppAttributionMarker(whatsappBody);
+
+  assert.deepEqual(result, { body: visibleBody, clickId });
+  assert.equal(result.body.includes('\n'), false);
+  assert.equal(result.body.includes('\r'), false);
+});
+
 test('emits a ticket refresh signal after a click attribution is linked', async () => {
   const emitted: Array<{ event: string; payload: unknown }> = [];
   const app = {
