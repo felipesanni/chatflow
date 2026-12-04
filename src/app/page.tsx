@@ -11091,7 +11091,7 @@ export default function HomePage() {
                             <div className="mt-2 text-sm text-slate-500">Nenhuma atribuição vinculada a este ticket.</div>
                           ) : (
                             <div className="mt-3 space-y-3">
-{selectedTicketAttributions.map((attribution) => {
+                              {selectedTicketAttributions.map((attribution) => {
                                 const lastUtmRows = getWhatsAppAttributionRows(attribution.lastTouch);
                                 const lastSourceRows = getWhatsAppSourceContextRows(attribution.lastTouch.source_context);
                                 const firstUtmRows = getWhatsAppAttributionRows(attribution.firstTouch);
@@ -11146,24 +11146,6 @@ export default function HomePage() {
                                   </div>
                                 );
                               })}
-                                      </div>
-                                    ) : <div className="mt-1 text-xs text-slate-500">Sem UTMs neste clique.</div>}
-                                  </div>
-                                  <details className="mt-3 border-t border-slate-100 pt-2">
-                                    <summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Ver primeiro acesso</summary>
-                                    {getWhatsAppAttributionRows(attribution.firstTouch).length > 0 ? (
-                                      <div className="mt-2 grid gap-1.5">
-                                        {getWhatsAppAttributionRows(attribution.firstTouch).map(([label, value]) => (
-                                          <div key={`first-${label}`} className="flex justify-between gap-3 text-xs">
-                                            <span className="shrink-0 text-slate-500">{label}</span>
-                                            <span className="break-all text-right font-medium text-slate-800">{value}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ) : <div className="mt-2 text-xs text-slate-500">Sem UTMs registradas no primeiro acesso.</div>}
-                                  </details>
-                                </div>
-                              ))}
                             </div>
                           )}
                         </section>
