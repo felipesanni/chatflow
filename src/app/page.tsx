@@ -93,6 +93,13 @@ type TicketItem = {
   } | null;
 };
 
+type WhatsAppAttributionSourceContext = {
+  source: string;
+  medium: string;
+  classification: string;
+  referrer_host: string;
+};
+
 type WhatsAppAttributionTouch = {
   utm_source: string;
   utm_medium: string;
@@ -100,6 +107,7 @@ type WhatsAppAttributionTouch = {
   utm_content: string;
   utm_term: string;
   origem: string;
+  source_context?: WhatsAppAttributionSourceContext;
 };
 
 type TicketWhatsAppAttribution = {
@@ -120,6 +128,27 @@ function getWhatsAppAttributionRows(touch: WhatsAppAttributionTouch): Array<[str
     ["Campanha", touch.utm_campaign],
     ["Conteúdo", touch.utm_content],
     ["Termo", touch.utm_term],
+  ];
+  return rows.filter(([, value]) => value.trim().length > 0);
+}
+
+function getWhatsAppSourceContextRows(context?: WhatsAppAttributionSourceContext): Array<[string, string]> {
+  if (!context) return [];
+
+  if (context.classification === "direct") return [["Origem inferida", "Acesso direto"]];
+  if (context.classification === "unknown") return [["Origem inferida", "Não identificada"]];
+  if (context.classification === "referral") {
+    const rows: Array<[string, string]> = [
+      ["Origem inferida", "Referência externa"],
+      ["Referenciador", context.referrer_host],
+    ];
+    return rows.filter(([, value]) => value.trim().length > 0);
+  }
+
+  const rows: Array<[string, string]> = [
+    ["Origem inferida", context.source],
+    ["Mídia inferida", context.medium],
+    ["Referenciador", context.referrer_host],
   ];
   return rows.filter(([, value]) => value.trim().length > 0);
 }
@@ -11062,38 +11091,61 @@ export default function HomePage() {
                             <div className="mt-2 text-sm text-slate-500">Nenhuma atribuição vinculada a este ticket.</div>
                           ) : (
                             <div className="mt-3 space-y-3">
-                              {selectedTicketAttributions.map((attribution) => (
-                                <div key={`${attribution.buttonId}-${attribution.receivedAt}`} className="rounded-xl border border-sky-100 bg-white p-3">
-                                  <div className="text-xs font-semibold text-slate-600">Clique em {formatDateTime(attribution.occurredAt)}</div>
-                                  <div className="mt-1 break-all text-[11px] text-slate-400">Botão: {attribution.buttonId} · Página: {attribution.clickPage}</div>
-                                  <div className="mt-3">
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Última origem</div>
-                                    {getWhatsAppAttributionRows(attribution.lastTouch).length > 0 ? (
-                                      <div className="mt-1 grid gap-1.5">
-                                        {getWhatsAppAttributionRows(attribution.lastTouch).map(([label, value]) => (
-                                          <div key={`last-${label}`} className="flex justify-between gap-3 text-xs">
-                                            <span className="shrink-0 text-slate-500">{label}</span>
-                                            <span className="break-all text-right font-medium text-slate-800">{value}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ) : <div className="mt-1 text-xs text-slate-500">Sem UTMs neste clique.</div>}
+                              {selectedTicketAttributions.map((attribution) => {
+                                const lastUtmRows = getWhatsAppAttributionRows(attribution.lastTouch);
+                                const lastSourceRows = getWhatsAppSourceContextRows(attribution.lastTouch.source_context);
+                                const firstUtmRows = getWhatsAppAttributionRows(attribution.firstTouch);
+                                const firstSourceRows = getWhatsAppSourceContextRows(attribution.firstTouch.source_context);
+
+                                return (
+                                  <div key={`${attribution.buttonId}-${attribution.receivedAt}`} className="rounded-xl border border-sky-100 bg-white p-3">
+                                    <div className="text-xs font-semibold text-slate-600">Clique em {formatDateTime(attribution.occurredAt)}</div>
+                                    <div className="mt-2 grid gap-1 text-[11px] text-slate-500">
+                                      <div className="break-all"><span className="font-medium text-slate-600">Botão:</span> {attribution.buttonId}</div>
+                                      <div className="break-all"><span className="font-medium text-slate-600">Página de entrada:</span> {attribution.entryPage}</div>
+                                      <div className="break-all"><span className="font-medium text-slate-600">Página do clique:</span> {attribution.clickPage}</div>
+                                    </div>
+                                    <div className="mt-3">
+                                      <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Última origem</div>
+                                      {lastUtmRows.length > 0 || lastSourceRows.length > 0 ? (
+                                        <div className="mt-1 grid gap-1.5">
+                                          {lastUtmRows.map(([label, value]) => (
+                                            <div key={`last-${label}`} className="flex justify-between gap-3 text-xs">
+                                              <span className="shrink-0 text-slate-500">{label}</span>
+                                              <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                            </div>
+                                          ))}
+                                          {lastSourceRows.map(([label, value]) => (
+                                            <div key={`last-context-${label}`} className="flex justify-between gap-3 text-xs">
+                                              <span className="shrink-0 text-slate-500">{label}</span>
+                                              <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      ) : <div className="mt-1 text-xs text-slate-500">Sem UTMs nem origem identificável neste acesso.</div>}
+                                    </div>
+                                    <details className="mt-3 border-t border-slate-100 pt-2">
+                                      <summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Ver primeiro acesso</summary>
+                                      {firstUtmRows.length > 0 || firstSourceRows.length > 0 ? (
+                                        <div className="mt-2 grid gap-1.5">
+                                          {firstUtmRows.map(([label, value]) => (
+                                            <div key={`first-${label}`} className="flex justify-between gap-3 text-xs">
+                                              <span className="shrink-0 text-slate-500">{label}</span>
+                                              <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                            </div>
+                                          ))}
+                                          {firstSourceRows.map(([label, value]) => (
+                                            <div key={`first-context-${label}`} className="flex justify-between gap-3 text-xs">
+                                              <span className="shrink-0 text-slate-500">{label}</span>
+                                              <span className="break-all text-right font-medium text-slate-800">{value}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      ) : <div className="mt-2 text-xs text-slate-500">Sem UTMs nem origem identificável no primeiro acesso.</div>}
+                                    </details>
                                   </div>
-                                  <details className="mt-3 border-t border-slate-100 pt-2">
-                                    <summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Ver primeiro acesso</summary>
-                                    {getWhatsAppAttributionRows(attribution.firstTouch).length > 0 ? (
-                                      <div className="mt-2 grid gap-1.5">
-                                        {getWhatsAppAttributionRows(attribution.firstTouch).map(([label, value]) => (
-                                          <div key={`first-${label}`} className="flex justify-between gap-3 text-xs">
-                                            <span className="shrink-0 text-slate-500">{label}</span>
-                                            <span className="break-all text-right font-medium text-slate-800">{value}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ) : <div className="mt-2 text-xs text-slate-500">Sem UTMs registradas no primeiro acesso.</div>}
-                                  </details>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </section>

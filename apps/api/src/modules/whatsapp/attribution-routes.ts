@@ -19,6 +19,15 @@ const attributionValueSchema = z.string().max(100).refine((value) => {
   );
 });
 
+const attributionSourceContextSchema = z.object({
+  source: attributionValueSchema,
+  medium: attributionValueSchema,
+  classification: z.string().max(80).regex(/^[a-z0-9_]+$/iu),
+  referrer_host: z.string().max(253).refine((value) => (
+    value === '' || /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/iu.test(value)
+  )),
+}).strict();
+
 const attributionTouchSchema = z.object({
   utm_source: attributionValueSchema,
   utm_medium: attributionValueSchema,
@@ -26,6 +35,7 @@ const attributionTouchSchema = z.object({
   utm_content: attributionValueSchema,
   utm_term: attributionValueSchema,
   origem: attributionValueSchema,
+  source_context: attributionSourceContextSchema.optional(),
 }).strict();
 
 const safePathSchema = z.string().max(512).refine((value) => (
@@ -182,3 +192,4 @@ export const whatsappAttributionRoutes: FastifyPluginAsync = async (app) => {
     return reply.code(202).send({ accepted: true, duplicate });
   });
 };
+
