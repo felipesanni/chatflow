@@ -59,6 +59,11 @@ export async function attachWhatsAppAttributionToTicket(
     data: { ticketId, matchedAt: new Date() },
   });
 
-  return result.count === 1;
+  if (result.count !== 1) {
+    return false;
+  }
+
+  app.io.emit('ticket.attribution.updated', { ticketId });
+  return true;
 }
 
