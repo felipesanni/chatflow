@@ -13,7 +13,7 @@ function markerFor(id: string) {
     .map((nibble) => String.fromCharCode(0xfe00 + Number.parseInt(nibble, 16)))
     .join('');
 
-  return '\\u2063' + encodedId + '\\u2063';
+  return '\u2063' + encodedId + '\u2063';
 }
 
 test('extracts the invisible marker without adding a line break to the message', () => {
@@ -21,8 +21,8 @@ test('extracts the invisible marker without adding a line break to the message',
   const result = extractWhatsAppAttributionMarker(visibleBody + markerFor(clickId));
 
   assert.deepEqual(result, { body: visibleBody, clickId });
-  assert.equal(result.body.includes('\\n'), false);
-  assert.equal(result.body.includes('\\r'), false);
+  assert.equal(result.body.includes('\n'), false);
+  assert.equal(result.body.includes('\r'), false);
 });
 
 test('emits a ticket refresh signal after a click attribution is linked', async () => {
