@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-const MARKER_PATTERN = /\u2063([\uFE00-\uFE0F]{32})\u2063/gu;
+const MARKER_PATTERN = /\u2063([\uFE00-\uFE0F]{32})(?:\u2063|$)/gu;
 const UUID_V4_HEX_PATTERN = /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/i;
 
 export function extractWhatsAppAttributionMarker(body: string) {
@@ -66,4 +66,3 @@ export async function attachWhatsAppAttributionToTicket(
   app.io.emit('ticket.attribution.updated', { ticketId });
   return true;
 }
-
