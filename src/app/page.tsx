@@ -2725,6 +2725,7 @@ export default function HomePage() {
   });
   const socketRef = React.useRef<Socket | null>(null);
   const selectedTicketIdRef = React.useRef<string | null>(null);
+  const selectedTicketAttributionRefreshRef = React.useRef<{ ticketId: string; refresh: () => void } | null>(null);
   const activeWorkspaceRef = React.useRef(activeWorkspace);
   const periodicRefreshInFlightRef = React.useRef(false);
   const ticketRefreshInFlightRef = React.useRef<{ key: string; promise: Promise<TicketItem[]> } | null>(null);
@@ -3603,6 +3604,7 @@ export default function HomePage() {
 
   React.useEffect(() => {
     if (!showTicketDetails || !user || !selectedTicket || selectedTicket.isGroup) {
+      selectedTicketAttributionRefreshRef.current = null;
       setSelectedTicketAttributions([]);
       setTicketAttributionError(null);
       setTicketAttributionLoading(false);
@@ -3610,25 +3612,52 @@ export default function HomePage() {
     }
 
     let cancelled = false;
-    setSelectedTicketAttributions([]);
-    setTicketAttributionError(null);
-    setTicketAttributionLoading(true);
+    let requestInFlight = false;
+    let refreshQueued = false;
+    const ticketId = selectedTicket.id;
 
-    void apiFetch<{ item?: { whatsAppAttributions?: TicketWhatsAppAttribution[] } }>(`/tickets/${selectedTicket.id}`, { method: "GET" })
-      .then((payload) => {
-        if (!cancelled) setSelectedTicketAttributions(payload.item?.whatsAppAttributions ?? []);
-      })
-      .catch((error) => {
+    const loadAttributions = async () => {
+      if (cancelled) return;
+      if (requestInFlight) {
+        refreshQueued = true;
+        return;
+      }
+
+      requestInFlight = true;
+      try {
+        const payload = await apiFetch<{ item?: { whatsAppAttributions?: TicketWhatsAppAttribution[] } }>("/tickets/" + ticketId, { method: "GET" });
+        if (!cancelled) {
+          setSelectedTicketAttributions(payload.item?.whatsAppAttributions ?? []);
+          setTicketAttributionError(null);
+        }
+      } catch (error) {
         if (!cancelled) {
           setTicketAttributionError(error instanceof Error ? error.message : "Falha ao carregar a origem da conversa.");
         }
-      })
-      .finally(() => {
+      } finally {
+        requestInFlight = false;
         if (!cancelled) setTicketAttributionLoading(false);
-      });
+        if (!cancelled && refreshQueued) {
+          refreshQueued = false;
+          void loadAttributions();
+        }
+      }
+    };
+
+    setSelectedTicketAttributions([]);
+    setTicketAttributionError(null);
+    setTicketAttributionLoading(true);
+    selectedTicketAttributionRefreshRef.current = {
+      ticketId,
+      refresh: () => void loadAttributions(),
+    };
+    void loadAttributions();
 
     return () => {
       cancelled = true;
+      if (selectedTicketAttributionRefreshRef.current?.ticketId === ticketId) {
+        selectedTicketAttributionRefreshRef.current = null;
+      }
     };
   }, [selectedTicket?.id, selectedTicket?.isGroup, showTicketDetails, user?.id]);
 
@@ -4707,6 +4736,8 @@ export default function HomePage() {
         if (ticketId) {
           void refreshMessages(ticketId, { silent: true });
           void refreshScheduledMessages(ticketId);
+          const selectedAttribution = selectedTicketAttributionRefreshRef.current;
+          if (selectedAttribution?.ticketId === ticketId) selectedAttribution.refresh();
         }
       }
 
@@ -4740,6 +4771,14 @@ export default function HomePage() {
       const nextTicket = refreshedTickets.find((ticket) => ticket.id === payload.ticketId);
       if (!nextTicket) {
         return;
+      }
+    });
+    socket.on("ticket.attribution.updated", (payload?: { ticketId?: string }) => {
+      if (!payload?.ticketId) return;
+
+      const selectedAttribution = selectedTicketAttributionRefreshRef.current;
+      if (selectedAttribution?.ticketId === payload.ticketId) {
+        selectedAttribution.refresh();
       }
     });
     socket.on("ticket.transferred", async (payload?: {
