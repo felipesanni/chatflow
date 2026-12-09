@@ -10389,20 +10389,22 @@ export default function HomePage() {
                     className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-700"
                   />
                   <div className="min-w-0">
-                    <div className="mb-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate-500">
-                      <span>{formatContactIdentity(selectedCustomer?.phone ?? selectedTicket.externalContactId ?? selectedTicket.externalChatId)}</span>
-                      <span className="text-slate-300">•</span>
-                      <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowTicketDetails(true)}
+                        className="min-w-0 max-w-full text-left transition hover:opacity-80"
+                      >
+                        <h3 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.02em] text-[#1A1C32]">{selectedTicketDisplayName}</h3>
+                      </button>
+                      <div className="flex flex-wrap items-center gap-x-2.5 text-[12px] text-slate-500">
+                        <span>{formatContactIdentity(selectedCustomer?.phone ?? selectedTicket.externalContactId ?? selectedTicket.externalChatId)}</span>
+                        <span className="text-slate-300">•</span>
+                        <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowTicketDetails(true)}
-                      className="max-w-full text-left transition hover:opacity-80"
-                    >
-                      <h3 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.02em] text-[#1A1C32]">{selectedTicketDisplayName}</h3>
-                    </button>
                     {!selectedTicket.isGroup && selectedCustomer?.companyName ? (
-                      <div className="mt-0.5 truncate text-[12px] text-slate-500">{selectedCustomer.companyName}</div>
+                      <div className="mt-0.5 truncate text-[12px] font-semibold text-slate-500">{selectedCustomer.companyName}</div>
                     ) : null}
                   </div>
                 </div>
