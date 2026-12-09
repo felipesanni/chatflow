@@ -10,6 +10,7 @@ import {
   buildActiveTicketIdentityWhere,
   buildTicketAliasCandidates,
   buildTicketChatIdentity,
+  isRecentClosedTicketContinuation,
   normalizeTicketRemoteJid,
   withTicketIdentityLock,
 } from '../../lib/ticket-identity.js';
@@ -339,6 +340,7 @@ function serializeTicket(ticket: any) {
     lastMessagePreview,
     lastMessageAt: ticket.lastMessageAt,
     unreadCount: ticket.unreadCount,
+    closedAt: ticket.closedAt ?? null,
     currentAgent: ticket.currentAgent ? { id: ticket.currentAgent.id, name: ticket.currentAgent.name } : null,
     currentQueue: ticket.currentQueue ? { id: ticket.currentQueue.id, name: ticket.currentQueue.name, color: ticket.currentQueue.color } : null,
     whatsappInstance: { id: ticket.whatsappInstance.id, name: ticket.whatsappInstance.name },
@@ -401,7 +403,9 @@ function serializeTicketHistoryEvent(event: any) {
         : event.eventType === 'closed'
             ? 'Ticket encerrado'
             : event.eventType === 'reopened'
-              ? 'Ticket reaberto'
+              ? metadata?.source === 'incoming_customer_message'
+                ? 'Reaberto por nova mensagem do cliente'
+                : 'Ticket reaberto'
               : 'Evento registrado',
     reason: typeof metadata?.reason === 'string' ? metadata.reason : null,
     note: typeof metadata?.note === 'string' ? metadata.note : null,
@@ -886,6 +890,16 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         isGroup: true,
         currentAgentId: true,
         currentQueueId: true,
+        createdAt: true,
+        events: {
+          where: { eventType: 'reopened' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            createdAt: true,
+            metadata: true,
+          },
+        },
         hiddenForUsers: groupTicketHiddenUsersInclude(session.userId),
       },
     });
@@ -939,6 +953,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
       select: {
         id: true,
         status: true,
+        closedAt: true,
         customerId: true,
         customer: {
           select: ticketCustomerSelect,
@@ -947,6 +962,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         title: true,
         externalChatId: true,
         externalContactId: true,
+        whatsappInstanceId: true,
         customerAvatarUrl: true,
         lastMessagePreview: true,
         lastMessageAt: true,
@@ -994,12 +1010,34 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
       ));
     const pageItems = visibleTickets.slice(0, query.limit);
 
+    const latestReopenEvent = currentTicket.events[0] ?? null;
+    const latestReopenMetadata = pickMetadataObject(latestReopenEvent?.metadata);
+    const continuationStartAt = latestReopenMetadata?.source === 'incoming_customer_message'
+      ? latestReopenEvent.createdAt
+      : currentTicket.createdAt;
+    const currentIdentityKey = buildDuplicateDetectionKey(currentTicket);
+    const items = pageItems.map((ticket) => {
+      const closedAt = ticket.closedAt instanceof Date ? ticket.closedAt : null;
+      const possibleContinuation =
+        currentTicket.status !== 'closed'
+        && !currentTicket.isGroup
+        && ticket.status === 'closed'
+        && ticket.whatsappInstanceId === currentTicket.whatsappInstanceId
+        && buildDuplicateDetectionKey(ticket) === currentIdentityKey
+        && isRecentClosedTicketContinuation(closedAt, continuationStartAt);
+
+      return {
+        ...serializeTicket(ticket),
+        possibleContinuation,
+      };
+    });
+
     return {
       item: {
         id: currentTicket.id,
         customerName: currentTicket.title?.trim() || currentTicket.customerNameSnapshot,
       },
-      items: pageItems.map(serializeTicket),
+      items,
       pagination: {
         limit: query.limit,
         hasMore: visibleTickets.length > query.limit,
@@ -1960,7 +1998,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
       .map((ticket) => ticket.id);
 
     if (allowedIds.length === 0) {
-      return reply.forbidden('Nenhum dos tickets selecionados pode ser apagado por este usuário.');
+      return reply.forbidden('Nenhum dos tickets selecionados pode ser apagado por este usu�rio.');
     }
 
     await app.prisma.ticket.deleteMany({

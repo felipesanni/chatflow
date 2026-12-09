@@ -66,6 +66,8 @@ type AuthResponse = {
 type TicketItem = {
   id: string;
   status: "open" | "pending" | "closed";
+  closedAt?: string | null;
+  possibleContinuation?: boolean;
   customerId?: string | null;
   customer?: CustomerItem | null;
   customerName: string;
@@ -2575,6 +2577,10 @@ export default function HomePage() {
   const [scheduledMessageDeleteTarget, setScheduledMessageDeleteTarget] = React.useState<ScheduledMessageItem | null>(null);
   const [forwardLoading, setForwardLoading] = React.useState(false);
   const [customerTicketsViewer, setCustomerTicketsViewer] = React.useState<RelatedTicketsViewerState | null>(null);
+  const [possibleContinuationLookup, setPossibleContinuationLookup] = React.useState<{
+    ticketId: string;
+    items: TicketItem[];
+  } | null>(null);
   const currentSearchScope = React.useMemo<SearchScopeKey>(() => {
     if (activeWorkspace === "tickets" || activeWorkspace === "closedTickets") {
       return "tickets";
@@ -3226,6 +3232,43 @@ export default function HomePage() {
   const canViewClosedTickets = currentUser.permissions["tickets.closedView"];
   const canViewRelatedHistory = currentUser.permissions["tickets.relatedHistory"];
   const canMergeTickets = currentUser.permissions["tickets.merge"];
+  const possibleContinuationTickets = possibleContinuationLookup && possibleContinuationLookup.ticketId === selectedTicket?.id
+    ? possibleContinuationLookup.items.filter((ticket) => ticket.possibleContinuation)
+    : [];
+
+  React.useEffect(() => {
+    const ticketId = selectedTicket?.id;
+    if (
+      !ticketId
+      || !canViewRelatedHistory
+      || selectedTicket?.status === "closed"
+      || selectedTicket?.isGroup
+    ) {
+      setPossibleContinuationLookup(null);
+      return;
+    }
+
+    let active = true;
+    setPossibleContinuationLookup({ ticketId, items: [] });
+    void apiFetch<{ items?: TicketItem[] }>(`/tickets/${ticketId}/related?limit=25`, { method: "GET" })
+      .then((payload) => {
+        if (active) {
+          setPossibleContinuationLookup({
+            ticketId,
+            items: Array.isArray(payload.items) ? payload.items : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setPossibleContinuationLookup({ ticketId, items: [] });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canViewRelatedHistory, selectedTicket?.id, selectedTicket?.isGroup, selectedTicket?.status]);
   const canManageSelectedGroupVisibility = Boolean(selectedTicket?.isGroup && canManageUserAccess);
   const visibleGroupVisibilityAgents = React.useMemo(
     () => [...agents]
@@ -10413,6 +10456,26 @@ export default function HomePage() {
                       </div>
                     </div>
                   ) : null}
+                  {possibleContinuationTickets.length > 0 && !messageLoading ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-3 shadow-sm">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <History className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-amber-800">Possível continuação</div>
+                          <div className="mt-1 text-xs leading-5 text-amber-900">
+                            Encontramos {possibleContinuationTickets.length} ticket(s) encerrado(s) nos 7 dias anteriores a este atendimento. Confira o histórico antes de tratar como um novo assunto.
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenRelatedTickets(selectedTicket)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+                      >
+                        Revisar histórico
+                      </button>
+                    </div>
+                  ) : null}
                   {!selectedTicket.isGroup && canViewRelatedHistory && !messageLoading ? (
                     <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-100 bg-white/85 px-4 py-3 shadow-sm">
                       <div className="min-w-0">
@@ -13605,6 +13668,7 @@ export default function HomePage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="truncate text-sm font-semibold text-slate-900">{ticket.customerName}</div>
+                            {ticket.possibleContinuation ? <StatusChip tone="warning">Possível continuação</StatusChip> : null}
                             <StatusChip tone={ticket.status === "open" ? "success" : ticket.status === "pending" ? "warning" : "default"}>
                               {traduzirStatusTicket(ticket.status)}
                             </StatusChip>
