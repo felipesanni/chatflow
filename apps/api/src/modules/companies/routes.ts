@@ -32,6 +32,7 @@ const companyBodySchema = z.object({
   segment: z.string().trim().max(160).nullable().optional(),
   companySize: z.string().trim().max(100).nullable().optional(),
   employeeCount: z.number().int().nonnegative().nullable().optional(),
+  crmSyncEnabled: z.boolean().optional(),
 });
 
 const createCompanyBodySchema = companyBodySchema.extend({ name: z.string().trim().min(1).max(240) });
@@ -91,7 +92,7 @@ export const companyRoutes: FastifyPluginAsync = async (app) => {
         segment: body.segment?.trim() || null,
         companySize: body.companySize?.trim() || null,
         employeeCount: body.employeeCount ?? null,
-        crmSyncEnabled: false,
+        crmSyncEnabled: body.crmSyncEnabled ?? false,
       },
     });
 
@@ -177,7 +178,7 @@ export const companyRoutes: FastifyPluginAsync = async (app) => {
     if (!current) return reply.notFound('Empresa nao encontrada.');
 
     const data: Prisma.CompanyUncheckedUpdateInput = {
-      crmSyncEnabled: Boolean(current.crmCompanyId) || current.crmSyncEnabled,
+      crmSyncEnabled: body.crmSyncEnabled ?? current.crmSyncEnabled,
     };
     if (body.name !== undefined) data.name = body.name;
     if (body.tradeName !== undefined) data.tradeName = body.tradeName?.trim() || null;

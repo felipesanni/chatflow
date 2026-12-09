@@ -26,6 +26,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     companyName: z.string().trim().optional().or(z.literal('')).nullable(),
     notes: z.string().trim().optional().or(z.literal('')).nullable(),
     dashboardExcluded: z.boolean().optional().default(false),
+    crmSyncEnabled: z.boolean().optional(),
   });
   const customerDashboardVisibilitySchema = z.object({
     ignored: z.boolean(),
@@ -195,6 +196,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         notes: true,
         isNameManuallySet: true,
         dashboardExcludedAt: true,
+        crmSyncEnabled: true,
         createdAt: true,
         updatedAt: true,
         tickets: {
@@ -242,6 +244,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         notes: customer.notes,
         isNameManuallySet: customer.isNameManuallySet,
         dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+        crmSyncEnabled: customer.crmSyncEnabled,
         createdAt: customer.createdAt,
         updatedAt: customer.updatedAt,
         lastTicket: customer.tickets[0]
@@ -279,6 +282,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
             companyName: true,
             notes: true,
             dashboardExcludedAt: true,
+            crmSyncEnabled: true,
             createdAt: true,
             updatedAt: true,
             tickets: {
@@ -312,6 +316,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
             companyName: customer.companyName,
             notes: customer.notes,
             dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+            crmSyncEnabled: customer.crmSyncEnabled,
             createdAt: customer.createdAt,
             updatedAt: customer.updatedAt,
             lastTicket: customer.tickets[0]
@@ -403,6 +408,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         companyName: true,
         notes: true,
         dashboardExcludedAt: true,
+        crmSyncEnabled: true,
         createdAt: true,
         updatedAt: true,
         tickets: {
@@ -438,6 +444,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         companyName: customer.companyName,
         notes: customer.notes,
         dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+        crmSyncEnabled: customer.crmSyncEnabled,
         createdAt: customer.createdAt,
         updatedAt: customer.updatedAt,
         lastTicket: customer.tickets[0]
@@ -604,6 +611,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         isNameManuallySet: true,
         dashboardExcludedAt: body.dashboardExcluded ? new Date() : null,
         dashboardExcludedByUserId: body.dashboardExcluded ? access.session.userId : null,
+        crmSyncEnabled: body.crmSyncEnabled ?? false,
       },
     });
 
@@ -618,6 +626,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         notes: customer.notes,
         isNameManuallySet: customer.isNameManuallySet,
         dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+        crmSyncEnabled: customer.crmSyncEnabled,
         createdAt: customer.createdAt,
         updatedAt: customer.updatedAt,
         lastTicket: null,
@@ -682,7 +691,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         isNameManuallySet: true,
         dashboardExcludedAt: body.dashboardExcluded ? new Date() : null,
         dashboardExcludedByUserId: body.dashboardExcluded ? access.session.userId : null,
-        crmSyncEnabled: Boolean(existing.crmContactId) || existing.crmSyncEnabled,
+        crmSyncEnabled: body.crmSyncEnabled ?? existing.crmSyncEnabled,
       },
     });
 
@@ -725,6 +734,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         notes: customer.notes,
         isNameManuallySet: customer.isNameManuallySet,
         dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+        crmSyncEnabled: customer.crmSyncEnabled,
         createdAt: customer.createdAt,
         updatedAt: customer.updatedAt,
       },
@@ -765,6 +775,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         notes: customer.notes,
         isNameManuallySet: customer.isNameManuallySet,
         dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+        crmSyncEnabled: customer.crmSyncEnabled,
         createdAt: customer.createdAt,
         updatedAt: customer.updatedAt,
         lastTicket: null,

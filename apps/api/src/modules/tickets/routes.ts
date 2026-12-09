@@ -135,6 +135,7 @@ const ticketCustomerSelect = {
   companyName: true,
   notes: true,
   dashboardExcludedAt: true,
+  crmSyncEnabled: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -266,6 +267,7 @@ function serializeTicketCustomer(customer: any) {
     companyName: customer.companyName,
     notes: customer.notes,
     dashboardExcluded: Boolean(customer.dashboardExcludedAt),
+    crmSyncEnabled: customer.crmSyncEnabled,
     createdAt: customer.createdAt,
     updatedAt: customer.updatedAt,
     lastTicket: null,
@@ -1998,7 +2000,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
       .map((ticket) => ticket.id);
 
     if (allowedIds.length === 0) {
-      return reply.forbidden('Nenhum dos tickets selecionados pode ser apagado por este usu�rio.');
+      return reply.forbidden('Nenhum dos tickets selecionados pode ser apagado por este usuário.');
     }
 
     await app.prisma.ticket.deleteMany({
