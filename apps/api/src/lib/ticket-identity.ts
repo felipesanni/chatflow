@@ -1,12 +1,50 @@
 import { Prisma } from '@prisma/client';
 
 export const ACTIVE_TICKET_STATUSES = ['open', 'pending'] as const;
-export const CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS = 24 * 60 * 60 * 1_000;
+export const CLOSED_TICKET_AUTO_REOPEN_TIME_ZONE = 'America/Sao_Paulo';
 export const CLOSED_TICKET_CONTINUATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
 
-export function getRecentClosedTicketWindow(referenceTime: Date) {
+export function getSameDayClosedTicketWindow(referenceTime: Date) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: CLOSED_TICKET_AUTO_REOPEN_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const getParts = (date: Date) => Object.fromEntries(
+    formatter.formatToParts(date).map(({ type, value }) => [type, value]),
+  );
+  const referenceParts = getParts(referenceTime);
+  const year = Number(referenceParts.year);
+  const month = Number(referenceParts.month);
+  const day = Number(referenceParts.day);
+  const localMidnightAsUtc = Date.UTC(year, month - 1, day);
+  let closedAtFrom = localMidnightAsUtc;
+
+  // Convert local midnight to UTC by correcting the timezone offset.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const localParts = getParts(new Date(closedAtFrom));
+    const representedLocalTimeAsUtc = Date.UTC(
+      Number(localParts.year),
+      Number(localParts.month) - 1,
+      Number(localParts.day),
+      Number(localParts.hour),
+      Number(localParts.minute),
+      Number(localParts.second),
+    );
+    const correction = localMidnightAsUtc - representedLocalTimeAsUtc;
+    if (correction === 0) {
+      break;
+    }
+    closedAtFrom += correction;
+  }
+
   return {
-    closedAtFrom: new Date(referenceTime.getTime() - CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS),
+    closedAtFrom: new Date(closedAtFrom),
     closedAtTo: referenceTime,
   };
 }

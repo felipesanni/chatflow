@@ -17,7 +17,7 @@ import {
   buildRecentClosedTicketIdentityWhere,
   buildTicketAliasCandidates,
   buildTicketChatIdentity,
-  getRecentClosedTicketWindow,
+  getSameDayClosedTicketWindow,
   normalizeTicketIdentityPhone,
   selectUniqueTicketToAutoReopen,
   withScopedAdvisoryLock,
@@ -1302,7 +1302,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
                 },
                 select: { ticketId: true },
               });
-              const closedTicketWindow = getRecentClosedTicketWindow(inboundMessageAt);
+              const closedTicketWindow = getSameDayClosedTicketWindow(inboundMessageAt);
               const recentClosedTickets = await tx.ticket.findMany({
                 where: buildRecentClosedTicketIdentityWhere(instance.id, chatIdentity, {
                   ...closedTicketWindow,

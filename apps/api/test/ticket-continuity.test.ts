@@ -3,9 +3,9 @@ import test from 'node:test';
 import {
   buildRecentClosedTicketIdentityWhere,
   buildTicketChatIdentity,
-  CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS,
+  CLOSED_TICKET_AUTO_REOPEN_TIME_ZONE,
   CLOSED_TICKET_CONTINUATION_WINDOW_MS,
-  getRecentClosedTicketWindow,
+  getSameDayClosedTicketWindow,
   isRecentClosedTicketContinuation,
   selectUniqueTicketToAutoReopen,
 } from '../src/lib/ticket-identity.js';
@@ -13,13 +13,15 @@ import {
 const instanceId = '20000000-0000-4000-8000-000000000001';
 const phone = '5511999999999';
 
-test('auto-reopens only one matching closed ticket from the last 24 hours', () => {
-  const messageAt = new Date('2026-12-09T12:00:00.000Z');
-  const window = getRecentClosedTicketWindow(messageAt);
+test('auto-reopens only one matching closed ticket from the same Sao Paulo day', () => {
+  const messageAt = new Date('2026-12-10T02:30:00.000Z');
+  const window = getSameDayClosedTicketWindow(messageAt);
   const oneCandidate = { id: 'closed-ticket' };
 
-  assert.equal(window.closedAtFrom.getTime(), messageAt.getTime() - CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS);
+  assert.equal(CLOSED_TICKET_AUTO_REOPEN_TIME_ZONE, 'America/Sao_Paulo');
+  assert.equal(window.closedAtFrom.toISOString(), '2026-12-09T03:00:00.000Z');
   assert.equal(window.closedAtTo, messageAt);
+  assert.equal(new Date('2026-12-09T02:59:59.999Z') < window.closedAtFrom, true);
   assert.equal(selectUniqueTicketToAutoReopen([oneCandidate]), oneCandidate);
   assert.equal(selectUniqueTicketToAutoReopen([]), null);
   assert.equal(selectUniqueTicketToAutoReopen([oneCandidate, { id: 'another-closed-ticket' }]), null);
