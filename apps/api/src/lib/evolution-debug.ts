@@ -35,6 +35,26 @@ export interface EvolutionDebugMonitor {
 }
 
 const SIX_HOURS_IN_MS = 6 * 60 * 60 * 1000;
+const SENSITIVE_FIELD_PATTERN = /api.?key|authorization|token|password|secret|credential|private.?key/i;
+
+export function redactEvolutionSensitiveFields(value: unknown, depth = 0): unknown {
+  if (depth > 20) return '[omitted: nesting limit]';
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactEvolutionSensitiveFields(item, depth + 1));
+  }
+
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+    key,
+    SENSITIVE_FIELD_PATTERN.test(key)
+      ? '[redacted]'
+      : redactEvolutionSensitiveFields(child, depth + 1),
+  ]));
+}
 
 function summarizePayloadShape(payload: Record<string, unknown>) {
   const topLevelKeys = Object.keys(payload).slice(0, 20);
@@ -124,6 +144,6 @@ export function buildEvolutionDebugEntry(params: {
     contentType: parsed.contentType ?? null,
     isEdited: parsed.isEdited,
     payloadSummary: summarizePayloadShape(params.payload),
-    rawPayload: params.payload,
+    rawPayload: redactEvolutionSensitiveFields(params.payload) as Record<string, unknown>,
   };
 }
