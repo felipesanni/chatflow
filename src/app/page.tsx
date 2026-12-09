@@ -3409,7 +3409,12 @@ export default function HomePage() {
   }, [ticketFiltersOpen]);
 
   const scopedTickets = React.useMemo(() => {
-    const search = searchQuery.trim().toLowerCase();
+    const search = searchQuery
+      .trim()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    const searchTerms = search.split(/\s+/).filter(Boolean);
 
     return tickets.filter((ticket) => {
       const matchedCustomer = findCustomerForTicket(ticket);
@@ -3448,7 +3453,8 @@ export default function HomePage() {
         return true;
       }
 
-      return [
+      const searchableText = [
+        ticket.id,
         ticket.customerName,
         matchedCustomer?.name ?? "",
         matchedCustomer?.companyName ?? "",
@@ -3459,10 +3465,28 @@ export default function HomePage() {
         ticket.lastMessagePreview ?? "",
         ticket.currentAgent?.name ?? "",
         ticket.currentQueue?.name ?? "",
+        ticket.whatsappInstance.name,
       ]
         .join(" ")
-        .toLowerCase()
-        .includes(search);
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+      const searchablePhoneDigits = [
+        matchedCustomer?.phone ?? "",
+        ticket.externalChatId,
+        ticket.externalContactId ?? "",
+      ]
+        .map((value) => onlyPhoneDigits(value))
+        .join(" ");
+
+      return searchTerms.every((term) => {
+        if (searchableText.includes(term)) {
+          return true;
+        }
+
+        const digits = onlyPhoneDigits(term);
+        return digits.length >= 3 && searchablePhoneDigits.includes(digits);
+      });
     });
   }, [canViewOtherTickets, customers, isClosedTicketsWorkspace, searchQuery, selectedAgentFilter, selectedInstanceFilter, selectedQueueFilter, selectedTicketCustomer, selectedTicketId, showAllTickets, showOnlyUnread, tickets, user?.id]);
 
@@ -13034,15 +13058,25 @@ export default function HomePage() {
                   <div className="relative">
                     <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
-                      aria-label="Buscar atendimentos"
+                      aria-label="Buscar por nome, telefone, mensagem, fila, agente ou instância"
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
-                      placeholder="Buscar atendimento e mensagens"
-                      className="h-11 w-full rounded-full border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-700 outline-none transition focus:border-slate-400"
+                      placeholder="Nome, telefone, mensagem, fila, agente ou instância"
+                      className="h-11 w-full rounded-full border border-slate-300 bg-white pl-10 pr-10 text-sm text-slate-700 outline-none transition focus:border-slate-400"
                     />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        aria-label="Limpar busca"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    ) : null}
                   </div>
 
-                  <div className="flex min-w-0 flex-wrap items-center gap-3">
+                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                         {!isClosedTicketsWorkspace && canStartConversation ? (
                           <button
@@ -13096,15 +13130,14 @@ export default function HomePage() {
                           onClick={() => setShowOnlyUnread((current) => !current)}
                         />
                     </div>
-                  </div>
-                  <div className="relative" ref={ticketFiltersContainerRef}>
+                  <div className="relative shrink-0" ref={ticketFiltersContainerRef}>
                     <button
                       type="button"
                       aria-label="Abrir filtros de atendimentos"
                       aria-expanded={ticketFiltersOpen}
                       aria-controls="ticket-filters-panel"
                       onClick={() => setTicketFiltersOpen((current) => !current)}
-                      className={`flex h-9 w-full items-center justify-between rounded-[16px] border px-3 text-[11px] outline-none transition-[transform,border-color,background-color,color] duration-150 active:scale-[0.98] ${ticketFiltersOpen || activeTicketFilterCount > 0 ? "border-[#1A1C32] bg-slate-50 text-[#1A1C32]" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}
+                      className={`inline-flex h-9 min-w-[100px] shrink-0 items-center justify-between gap-2 rounded-[16px] border px-2.5 text-[11px] outline-none transition-[transform,border-color,background-color,color] duration-150 active:scale-[0.98] ${ticketFiltersOpen || activeTicketFilterCount > 0 ? "border-[#1A1C32] bg-slate-50 text-[#1A1C32]" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}
                     >
                       <span className="inline-flex items-center gap-2">
                         <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -13208,6 +13241,7 @@ export default function HomePage() {
                         </div>
                       </div>
                     ) : null}
+                  </div>
                   </div>
                 </div>
 
