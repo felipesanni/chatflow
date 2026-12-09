@@ -3,9 +3,11 @@
 import * as React from "react";
 import { io, type Socket } from "socket.io-client";
 import { PhotoProvider, PhotoView } from "react-photo-view";
+import { CompaniesWorkspace, type CompanySummary } from "../components/companies-workspace";
 import {
   Archive,
   ArrowRightLeft,
+  Building2,
   Copy,
   Calendar,
   CheckSquare,
@@ -416,6 +418,7 @@ type CustomerItem = {
   avatarUrl?: string | null;
   email: string | null;
   companyName: string | null;
+  crmSyncEnabled?: boolean;
   notes: string | null;
   dashboardExcluded?: boolean;
   createdAt: string;
@@ -426,6 +429,14 @@ type CustomerItem = {
     updatedAt: string;
     queueName: string | null;
   } | null;
+};
+
+type CustomerCompanyLink = {
+  id: string;
+  name: string;
+  tradeName: string | null;
+  cnpj: string | null;
+  isPrimary: boolean;
 };
 
 type CustomerPageResponse = {
@@ -605,6 +616,7 @@ type SearchScopeKey =
   | "teamAgents"
   | "teamQueues"
   | "contacts"
+  | "companies"
   | "calendar"
   | "automationsRules"
   | "automationsExecutions"
@@ -728,7 +740,7 @@ const permissionDefinitions = [
 
 type PermissionKey = (typeof permissionDefinitions)[number]["key"];
 type PermissionMap = Record<PermissionKey, boolean>;
-type WorkspaceKey = "dashboard" | "tickets" | "closedTickets" | "channels" | "quickReplies" | "team" | "api" | "contacts" | "profile" | "calendar" | "automations" | "settings";
+type WorkspaceKey = "dashboard" | "tickets" | "closedTickets" | "channels" | "quickReplies" | "team" | "api" | "contacts" | "companies" | "profile" | "calendar" | "automations" | "settings";
 
 const permissionKeys = permissionDefinitions.map((item) => item.key) as PermissionKey[];
 
@@ -741,6 +753,7 @@ const workspacePermissions: Record<WorkspaceKey, PermissionKey> = {
   team: "team.view",
   api: "api.view",
   contacts: "contacts.view",
+  companies: "contacts.view",
   profile: "profile.view",
   calendar: "calendar.view",
   automations: "automations.view",
@@ -2199,17 +2212,25 @@ function formatShortDateLabel(value: string) {
 }
 
 function onlyPhoneDigits(value: string) {
-  return value.replace(/\D/g, "").slice(0, 13);
+  return value.replace(/\D/g, "").slice(0, 15);
 }
 
 function formatPhoneInput(value: string) {
   const digits = onlyPhoneDigits(value);
 
   if (!digits) return "";
-  if (digits.length <= 2) return `+${digits}`;
-  if (digits.length <= 4) return `+${digits.slice(0, 2)} (${digits.slice(2)}`;
-  if (digits.length <= 9) return `+${digits.slice(0, 2)} (${digits.slice(2, 4)}) ${digits.slice(4)}`;
-  return `+${digits.slice(0, 2)} (${digits.slice(2, 4)}) ${digits.slice(4, 9)}-${digits.slice(9)}`;
+  if (digits.startsWith("55") && (digits.length === 12 || digits.length === 13)) {
+    const national = digits.slice(2);
+    const areaCode = national.slice(0, 2);
+    const local = national.slice(2);
+    return local.length === 9
+      ? `+55 (${areaCode}) ${local.slice(0, 5)}-${local.slice(5)}`
+      : `+55 (${areaCode}) ${local.slice(0, 4)}-${local.slice(4)}`;
+  }
+  if (value.trim().startsWith("+")) return `+${digits}`;
+  if (digits.length === 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  if (digits.length === 11) return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  return value;
 }
 
 function isReliablePhoneValue(value: string | null | undefined) {
@@ -2428,6 +2449,7 @@ export default function HomePage() {
   const [agents, setAgents] = React.useState<AgentItem[]>([]);
   const [queues, setQueues] = React.useState<QueueItem[]>([]);
   const [customers, setCustomers] = React.useState<CustomerItem[]>([]);
+  const [companies, setCompanies] = React.useState<CompanySummary[]>([]);
   const [selectedTicketCustomer, setSelectedTicketCustomer] = React.useState<CustomerItem | null>(null);
   const [selectedTicketAttributions, setSelectedTicketAttributions] = React.useState<TicketWhatsAppAttribution[]>([]);
   const [ticketAttributionLoading, setTicketAttributionLoading] = React.useState(false);
@@ -2453,6 +2475,7 @@ export default function HomePage() {
   const [automationExecutionLoading, setAutomationExecutionLoading] = React.useState(false);
   const [automationCleanupLoading, setAutomationCleanupLoading] = React.useState(false);
   const [customerLoading, setCustomerLoading] = React.useState(false);
+  const [companyListLoading, setCompanyListLoading] = React.useState(false);
   const [customerListLoading, setCustomerListLoading] = React.useState(false);
   const [customerOlderLoading, setCustomerOlderLoading] = React.useState(false);
   const [customerHasMore, setCustomerHasMore] = React.useState(false);
@@ -2513,6 +2536,7 @@ export default function HomePage() {
     teamAgents: "",
     teamQueues: "",
     contacts: "",
+    companies: "",
     calendar: "",
     automationsRules: "",
     automationsExecutions: "",
@@ -2521,7 +2545,7 @@ export default function HomePage() {
     settingsQueues: "",
   });
   const [activeTab, setActiveTab] = React.useState<"atendendo" | "aguardando" | "grupos">("atendendo");
-  const [activeWorkspace, setActiveWorkspace] = React.useState<"dashboard" | "tickets" | "closedTickets" | "channels" | "quickReplies" | "team" | "api" | "contacts" | "profile" | "calendar" | "automations" | "settings">("tickets");
+  const [activeWorkspace, setActiveWorkspace] = React.useState<WorkspaceKey>("tickets");
   const [adminSection, setAdminSection] = React.useState<"branding" | "instances" | "agents" | "queues">("instances");
   const [showRail, setShowRail] = React.useState(false);
   const [mobileNavigationOpen, setMobileNavigationOpen] = React.useState(false);
@@ -2605,6 +2629,8 @@ export default function HomePage() {
     if (activeWorkspace === "contacts") {
       return "contacts";
     }
+
+    if (activeWorkspace === "companies") return "companies";
 
     if (activeWorkspace === "calendar") {
       return "calendar";
@@ -2762,16 +2788,26 @@ export default function HomePage() {
     companyName: "",
     notes: "",
     dashboardExcluded: false,
+    crmSyncEnabled: false,
   });
+  const [customerCompanyLinks, setCustomerCompanyLinks] = React.useState<CustomerCompanyLink[]>([]);
+  const [initialCustomerCompanyIds, setInitialCustomerCompanyIds] = React.useState<string[]>([]);
+  const [customerCompanyLinksLoading, setCustomerCompanyLinksLoading] = React.useState(false);
+  const [customerCompanySearch, setCustomerCompanySearch] = React.useState("");
   const socketRef = React.useRef<Socket | null>(null);
   const selectedTicketIdRef = React.useRef<string | null>(null);
-  const selectedTicketAttributionRefreshRef = React.useRef<{ ticketId: string; refresh: () => void } | null>(null);
+  const selectedTicketAttributionRefreshRef = React.useRef<{
+    ticketId: string;
+    refresh: () => void;
+  } | null>(null);
   const activeWorkspaceRef = React.useRef(activeWorkspace);
   const periodicRefreshInFlightRef = React.useRef(false);
   const ticketRefreshInFlightRef = React.useRef<{ key: string; promise: Promise<TicketItem[]> } | null>(null);
   const ticketViewKeyRef = React.useRef(`${activeWorkspace}:${showArchivedTickets ? "archived" : "active"}`);
   const customerRequestIdRef = React.useRef(0);
   const customerSearchRef = React.useRef("");
+  const customerCompanyLoadRequestRef = React.useRef(0);
+  const companyRequestIdRef = React.useRef(0);
   ticketViewKeyRef.current = `${activeWorkspace}:${showArchivedTickets ? "archived" : "active"}`;
   const ticketsRef = React.useRef<TicketItem[]>([]);
   const browserNotificationRegistrationRef = React.useRef<ServiceWorkerRegistration | null>(null);
@@ -2832,8 +2868,8 @@ export default function HomePage() {
   const selectedTicketDisplayName = React.useMemo(() => {
     if (!selectedTicket) return "";
     const baseName = selectedTicket.isGroup ? selectedTicket.customerName : (selectedCustomer?.name ?? selectedTicket.customerName);
-    return selectedTicket.isGroup ? baseName : (selectedCustomer?.companyName ? `${baseName} - ${selectedCustomer.companyName}` : baseName);
-  }, [selectedCustomer?.companyName, selectedCustomer?.name, selectedTicket]);
+    return baseName;
+  }, [selectedCustomer?.name, selectedTicket]);
   const forwardSourceMessage = React.useMemo(
     () => messages.find((message) => message.id === forwardMessageId) ?? null,
     [forwardMessageId, messages],
@@ -3785,7 +3821,7 @@ export default function HomePage() {
 
       requestInFlight = true;
       try {
-        const payload = await apiFetch<{ item?: { whatsAppAttributions?: TicketWhatsAppAttribution[] } }>("/tickets/" + ticketId, { method: "GET" });
+        const payload = await apiFetch<{ item?: { whatsAppAttributions?: TicketWhatsAppAttribution[] } }>(`/tickets/${ticketId}`, { method: "GET" });
         if (!cancelled) {
           setSelectedTicketAttributions(payload.item?.whatsAppAttributions ?? []);
           setTicketAttributionError(null);
@@ -3929,6 +3965,7 @@ export default function HomePage() {
       "team",
       "api",
       "contacts",
+      "companies",
       "profile",
       "calendar",
       "automations",
@@ -4412,6 +4449,26 @@ export default function HomePage() {
     });
   }, [customerBeforeCursor, customerHasMore, customerListLoading, customerOlderLoading, refreshCustomers]);
 
+  const refreshCompanies = React.useCallback(async (options: { search?: string } = {}) => {
+    if (!user || !normalizePermissions(user.role, user.permissions)["contacts.view"]) return;
+    const requestId = companyRequestIdRef.current + 1;
+    companyRequestIdRef.current = requestId;
+    setCompanyListLoading(true);
+    try {
+      const query = new URLSearchParams({ limit: "500" });
+      const search = (options.search ?? "").trim();
+      if (search) query.set("search", search);
+      const payload = await apiFetch<{ items: CompanySummary[] }>(`/companies?${query.toString()}`, { method: "GET" });
+      if (requestId === companyRequestIdRef.current) setCompanies(Array.isArray(payload.items) ? payload.items : []);
+    } catch (error) {
+      if (requestId === companyRequestIdRef.current) {
+        setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar empresas.");
+      }
+    } finally {
+      if (requestId === companyRequestIdRef.current) setCompanyListLoading(false);
+    }
+  }, [user]);
+
   const refreshQuickReplies = React.useCallback(async () => {
     if (!user || !normalizePermissions(user.role, user.permissions)["quickReplies.view"]) return;
     try {
@@ -4494,6 +4551,7 @@ export default function HomePage() {
     if (activeWorkspace === "channels" && canViewChannels) requests.push(refreshInstances());
     if (activeWorkspace === "quickReplies" && canViewQuickReplies) requests.push(refreshQuickReplies());
     if (activeWorkspace === "contacts" && canViewContacts) requests.push(refreshCustomers({ search: searchQuery }));
+    if (activeWorkspace === "companies" && canViewContacts) requests.push(refreshCompanies({ search: searchQuery }));
     if (activeWorkspace === "calendar") requests.push(refreshScheduledMessageOverview());
     if (activeWorkspace === "automations" && canViewAutomations) {
       requests.push(refreshAutomations());
@@ -4518,7 +4576,7 @@ export default function HomePage() {
     }
 
     await Promise.all(requests);
-  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshApiTokens, refreshAutomationExecutions, refreshAutomations, refreshCustomers, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, searchQuery, selectedTicketId]);
+  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshApiTokens, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshCustomers, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, searchQuery, selectedTicketId]);
 
   React.useEffect(() => {
     void refreshAuth();
@@ -4538,6 +4596,9 @@ export default function HomePage() {
       setAgents([]);
       setQueues([]);
       setCustomers([]);
+      setCompanies([]);
+      companyRequestIdRef.current += 1;
+      setCompanyListLoading(false);
       setCustomerListLoading(false);
       setCustomerOlderLoading(false);
       setCustomerHasMore(false);
@@ -4614,19 +4675,24 @@ export default function HomePage() {
         void refreshQueues();
       }
     }
-  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshAutomationExecutions, refreshAutomations, refreshDashboard, refreshInstances, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshTickets, user]);
+
+    if (activeWorkspace === "companies" && canViewContacts) {
+      void refreshCompanies({ search: searchQuery });
+    }
+  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshDashboard, refreshInstances, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshTickets, searchQuery, user]);
 
   React.useEffect(() => {
-    if (!user || activeWorkspace !== "contacts" || !canViewContacts) {
+    if (!user || (activeWorkspace !== "contacts" && activeWorkspace !== "companies") || !canViewContacts) {
       return;
     }
 
     const timer = window.setTimeout(() => {
-      void refreshCustomers({ search: searchQuery });
+      if (activeWorkspace === "contacts") void refreshCustomers({ search: searchQuery });
+      else void refreshCompanies({ search: searchQuery });
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [activeWorkspace, canViewContacts, refreshCustomers, searchQuery, user]);
+  }, [activeWorkspace, canViewContacts, refreshCompanies, refreshCustomers, searchQuery, user]);
 
   React.useEffect(() => {
     if (!user || !canViewContacts || managementModal !== "conversation") {
@@ -4896,8 +4962,9 @@ export default function HomePage() {
         if (ticketId) {
           void refreshMessages(ticketId, { silent: true });
           void refreshScheduledMessages(ticketId);
-          const selectedAttribution = selectedTicketAttributionRefreshRef.current;
-          if (selectedAttribution?.ticketId === ticketId) selectedAttribution.refresh();
+          if (selectedTicketAttributionRefreshRef.current?.ticketId === ticketId) {
+            selectedTicketAttributionRefreshRef.current.refresh();
+          }
         }
       }
 
@@ -6695,7 +6762,12 @@ export default function HomePage() {
   }
 
   function resetCustomerForm() {
+    customerCompanyLoadRequestRef.current += 1;
     setEditingCustomerId(null);
+    setCustomerCompanyLinks([]);
+    setInitialCustomerCompanyIds([]);
+    setCustomerCompanyLinksLoading(false);
+    setCustomerCompanySearch("");
     setCustomerForm({
       name: "",
       phone: "",
@@ -6703,6 +6775,7 @@ export default function HomePage() {
       companyName: "",
       notes: "",
       dashboardExcluded: false,
+      crmSyncEnabled: false,
     });
   }
 
@@ -6817,7 +6890,35 @@ export default function HomePage() {
   }
 
   function startEditCustomer(customer: CustomerItem, options?: { preserveWorkspace?: boolean }) {
+    void refreshCompanies({ search: "" });
     setEditingCustomerId(customer.id);
+    const requestId = customerCompanyLoadRequestRef.current + 1;
+    customerCompanyLoadRequestRef.current = requestId;
+    setCustomerCompanyLinks([]);
+    setInitialCustomerCompanyIds([]);
+    setCustomerCompanyLinksLoading(true);
+    setCustomerCompanySearch("");
+    void apiFetch<{ items: Array<CompanySummary & { isPrimary: boolean }> }>(`/customers/${customer.id}/companies`, { method: "GET" })
+      .then((payload) => {
+        if (requestId !== customerCompanyLoadRequestRef.current) return;
+        const links = (payload.items ?? []).map((company) => ({
+          id: company.id,
+          name: company.name,
+          tradeName: company.tradeName,
+          cnpj: company.cnpj,
+          isPrimary: company.isPrimary,
+        }));
+        setCustomerCompanyLinks(links);
+        setInitialCustomerCompanyIds(links.map((link) => link.id));
+      })
+      .catch((error) => {
+        if (requestId === customerCompanyLoadRequestRef.current) {
+          setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar as empresas do contato.");
+        }
+      })
+      .finally(() => {
+        if (requestId === customerCompanyLoadRequestRef.current) setCustomerCompanyLinksLoading(false);
+      });
     setCustomerForm({
       name: customer.name,
       phone: customer.phone ?? "",
@@ -6825,6 +6926,7 @@ export default function HomePage() {
       companyName: customer.companyName ?? "",
       notes: customer.notes ?? "",
       dashboardExcluded: Boolean(customer.dashboardExcluded),
+      crmSyncEnabled: Boolean(customer.crmSyncEnabled),
     });
     if (!options?.preserveWorkspace) {
       setActiveWorkspace("contacts");
@@ -6923,6 +7025,7 @@ export default function HomePage() {
 
   function openCreateCustomerModal() {
     resetCustomerForm();
+    void refreshCompanies({ search: "" });
     setManagementModalTab("general");
     setManagementModal("customer");
     setActiveWorkspace("contacts");
@@ -7004,7 +7107,13 @@ export default function HomePage() {
       companyName: "",
       notes: "",
       dashboardExcluded: false,
+      crmSyncEnabled: false,
     });
+    customerCompanyLoadRequestRef.current += 1;
+    setCustomerCompanyLinks([]);
+    setInitialCustomerCompanyIds([]);
+    setCustomerCompanyLinksLoading(false);
+    setCustomerCompanySearch("");
     setConversationForm({
       phone: "",
       whatsappInstanceId: instances[0]?.id ?? "",
@@ -7403,17 +7512,29 @@ export default function HomePage() {
     event.preventDefault();
     setCustomerLoading(true);
     try {
-      await apiFetch(editingCustomerId ? `/customers/${editingCustomerId}` : "/customers", {
+      const saved = await apiFetch<{ item?: CustomerItem }>(editingCustomerId ? `/customers/${editingCustomerId}` : "/customers", {
         method: editingCustomerId ? "PUT" : "POST",
         body: JSON.stringify({
           ...customerForm,
           phone: onlyPhoneDigits(customerForm.phone),
         }),
       });
+      const customerId = saved.item?.id ?? editingCustomerId;
+      if (customerId && (customerCompanyLinks.length > 0 || initialCustomerCompanyIds.length > 0)) {
+        await apiFetch(`/customers/${customerId}/companies`, {
+          method: "PUT",
+          body: JSON.stringify({
+            companies: customerCompanyLinks.map((link) => ({ companyId: link.id, isPrimary: link.isPrimary })),
+          }),
+        });
+      }
       resetCustomerForm();
       closeManagementModal();
       setPanelMessage(editingCustomerId ? "Contato atualizado." : "Contato criado.");
-      await refreshCustomers({ search: searchQuery });
+      await Promise.all([
+        refreshCustomers({ search: searchQuery }),
+        refreshCompanies({ search: activeWorkspace === "companies" ? searchQuery : "" }),
+      ]);
     } catch (error) {
       setPanelMessage(error instanceof Error ? error.message : "Falha ao salvar contato.");
     } finally {
@@ -8209,6 +8330,8 @@ export default function HomePage() {
               ? "API"
             : activeWorkspace === "contacts"
               ? "Contatos"
+            : activeWorkspace === "companies"
+              ? "Empresas"
             : activeWorkspace === "profile"
               ? "Perfil"
               : activeWorkspace === "calendar"
@@ -8240,6 +8363,8 @@ export default function HomePage() {
               ? "Endpoints, autenticação e testes rápidos da API própria."
             : activeWorkspace === "contacts"
               ? "Base de contatos atendidos e últimos vínculos com tickets."
+            : activeWorkspace === "companies"
+              ? "Cadastros de empresas e seus vínculos com contatos."
             : activeWorkspace === "profile"
               ? "Dados da sessão e atalhos pessoais."
               : activeWorkspace === "calendar"
@@ -9421,6 +9546,33 @@ export default function HomePage() {
       );
     }
 
+    if (activeWorkspace === "companies") {
+      return (
+        <CompaniesWorkspace
+          companies={companies}
+          loading={companyListLoading}
+          canManage={canManageContacts}
+          search={searchQuery}
+          onSearchChange={setSearchQuery}
+          onRefresh={() => void refreshCompanies({ search: searchQuery })}
+          request={apiFetch}
+          onSaved={setPanelMessage}
+          onEditContact={(customerId) => {
+            const customer = customers.find((item) => item.id === customerId);
+            if (customer) {
+              startEditCustomer(customer, { preserveWorkspace: true });
+              return;
+            }
+            void apiFetch<{ item?: CustomerItem }>(`/customers/${customerId}`, { method: "GET" })
+              .then((payload) => {
+                if (payload.item) startEditCustomer(payload.item, { preserveWorkspace: true });
+              })
+              .catch((error) => setPanelMessage(error instanceof Error ? error.message : "Falha ao abrir o contato."));
+          }}
+        />
+      );
+    }
+
     if (activeWorkspace === "contacts") {
       return (
         <div className="flex h-full flex-col gap-4 p-6">
@@ -10237,6 +10389,11 @@ export default function HomePage() {
                     className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-700"
                   />
                   <div className="min-w-0">
+                    <div className="mb-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate-500">
+                      <span>{formatContactIdentity(selectedCustomer?.phone ?? selectedTicket.externalContactId ?? selectedTicket.externalChatId)}</span>
+                      <span className="text-slate-300">•</span>
+                      <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setShowTicketDetails(true)}
@@ -10244,11 +10401,9 @@ export default function HomePage() {
                     >
                       <h3 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.02em] text-[#1A1C32]">{selectedTicketDisplayName}</h3>
                     </button>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate-500">
-                      <span>{formatContactIdentity(selectedCustomer?.phone ?? selectedTicket.externalContactId ?? selectedTicket.externalChatId)}</span>
-                      <span className="text-slate-300">•</span>
-                      <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
-                    </div>
+                    {!selectedTicket.isGroup && selectedCustomer?.companyName ? (
+                      <div className="mt-0.5 truncate text-[12px] text-slate-500">{selectedCustomer.companyName}</div>
+                    ) : null}
                   </div>
                 </div>
 
@@ -12300,7 +12455,7 @@ export default function HomePage() {
               <CompactField
                 label="Telefone"
                 value={formatPhoneInput(customerForm.phone)}
-                onChange={(value) => setCustomerForm((current) => ({ ...current, phone: onlyPhoneDigits(value) }))}
+                onChange={(value) => setCustomerForm((current) => ({ ...current, phone: value }))}
                 placeholder="+55 (11) 99999-9999"
               />
               <CompactField
@@ -12309,13 +12464,132 @@ export default function HomePage() {
                 onChange={(value) => setCustomerForm((current) => ({ ...current, email: value }))}
                 placeholder="contato@empresa.com"
               />
-              <CompactField
-                label="Empresa"
-                value={customerForm.companyName}
-                onChange={(value) => setCustomerForm((current) => ({ ...current, companyName: value }))}
-                placeholder="Empresa ou organização"
-              />
             </div>
+
+            <section className="rounded-2xl border border-slate-200 p-4">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-800">Empresas associadas</h3>
+                  <p className="mt-1 text-xs text-slate-500">Selecione uma ou mais empresas. O vínculo é feito pelo cadastro, não pelo telefone.</p>
+                </div>
+                <span className="text-xs text-slate-500">{customerCompanyLinks.length} selecionada(s)</span>
+              </div>
+              {customerCompanyLinksLoading ? (
+                <p className="mt-3 text-sm text-slate-500">Carregando vínculos...</p>
+              ) : (
+                <>
+                  {customerCompanyLinks.length ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {customerCompanyLinks.map((link) => (
+                        <span key={link.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-100 py-1 pl-3 pr-1 text-xs font-medium text-slate-700">
+                          <span className="max-w-[220px] truncate">{link.tradeName || link.name}{link.isPrimary ? " · principal" : ""}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remover ${link.tradeName || link.name} do contato`}
+                            onClick={() => setCustomerCompanyLinks((current) => {
+                              const next = current.filter((item) => item.id !== link.id);
+                              return next.some((item) => item.isPrimary) ? next : next.map((item, index) => ({ ...item, isPrimary: index === 0 }));
+                            })}
+                            className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-white hover:text-slate-800"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  <label className="relative mt-3 block">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={customerCompanySearch}
+                      onChange={(event) => setCustomerCompanySearch(event.target.value)}
+                      placeholder="Buscar empresa por nome ou CNPJ"
+                      aria-label="Buscar empresa para associar ao contato"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+                    />
+                  </label>
+                  <div className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-slate-100">
+                    {companies
+                      .filter((company) => {
+                        const query = customerCompanySearch.trim().toLocaleLowerCase("pt-BR");
+                        return !query || [company.name, company.tradeName ?? "", company.cnpj ?? ""].some((value) => value.toLocaleLowerCase("pt-BR").includes(query));
+                      })
+                      .slice(0, 30)
+                      .map((company) => {
+                        const checked = customerCompanyLinks.some((link) => link.id === company.id);
+                        return (
+                          <label key={company.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2.5 last:border-b-0 hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(event) => {
+                                setCustomerCompanyLinks((current) => {
+                                  if (event.target.checked) {
+                                    if (current.some((link) => link.id === company.id)) return current;
+                                    return [...current, {
+                                      id: company.id,
+                                      name: company.name,
+                                      tradeName: company.tradeName,
+                                      cnpj: company.cnpj,
+                                      isPrimary: current.length === 0,
+                                    }];
+                                  }
+                                  const next = current.filter((link) => link.id !== company.id);
+                                  if (next.length && !next.some((link) => link.isPrimary)) {
+                                    return next.map((link, index) => ({ ...link, isPrimary: index === 0 }));
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-[#1A1C32] focus:ring-[#1A1C32]"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-slate-800">{company.tradeName || company.name}</span>
+                              <span className="block truncate text-xs text-slate-500">{company.cnpj || company.name}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    {companies.length === 0 ? (
+                      <p className="px-3 py-4 text-sm text-slate-500">Nenhuma empresa cadastrada. Cadastre uma empresa na área Empresas.</p>
+                    ) : customerCompanySearch.trim() && companies.filter((company) => [company.name, company.tradeName ?? "", company.cnpj ?? ""].some((value) => value.toLocaleLowerCase("pt-BR").includes(customerCompanySearch.trim().toLocaleLowerCase("pt-BR")))).length === 0 ? (
+                      <p className="px-3 py-4 text-sm text-slate-500">Nenhuma empresa corresponde à busca.</p>
+                    ) : null}
+                  </div>
+                  {customerCompanyLinks.length ? (
+                    <label className="mt-3 block text-sm font-medium text-slate-600">
+                      Empresa principal
+                      <select
+                        value={customerCompanyLinks.find((link) => link.isPrimary)?.id ?? ""}
+                        onChange={(event) => setCustomerCompanyLinks((current) => current.map((link) => ({ ...link, isPrimary: link.id === event.target.value })))}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+                      >
+                        <option value="">Sem empresa principal</option>
+                        {customerCompanyLinks.map((link) => <option key={link.id} value={link.id}>{link.tradeName || link.name}</option>)}
+                      </select>
+                    </label>
+                  ) : null}
+                </>
+              )}
+              {editingCustomerId && customerForm.companyName && initialCustomerCompanyIds.length === 0 && customerCompanyLinks.length === 0 ? (
+                <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">Este cadastro antigo tem uma empresa em texto, ainda sem vínculo formal. Ela será preservada até você associar uma empresa cadastrada.</p>
+              ) : null}
+            </section>
+
+            <label className="flex flex-col gap-2 rounded-2xl border border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                <span className="block text-sm font-semibold text-slate-800">Enviar alterações deste contato ao CRM</span>
+                <span className="mt-1 block text-xs text-slate-500">Ativado, envia alterações no próximo ciclo automático. Desativado pausa o envio ChatFlow → CRM; atualizações do CRM ainda podem ser recebidas.</span>
+              </span>
+              <select
+                value={customerForm.crmSyncEnabled ? "yes" : "no"}
+                onChange={(event) => setCustomerForm((current) => ({ ...current, crmSyncEnabled: event.target.value === "yes" }))}
+                className="h-9 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none focus:border-slate-400"
+              >
+                <option value="no">Não sincronizar</option>
+                <option value="yes">Sincronizar automaticamente</option>
+              </select>
+            </label>
 
             <label className="block text-sm font-medium text-slate-600">
               Observações
@@ -12356,7 +12630,7 @@ export default function HomePage() {
               <button type="button" onClick={closeManagementModal} className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50">
                 Cancelar
               </button>
-              <PrimaryAction disabled={customerLoading || !customerForm.name.trim()} className="sm:w-auto sm:px-6">
+              <PrimaryAction disabled={customerLoading || customerCompanyLinksLoading || !customerForm.name.trim()} className="sm:w-auto sm:px-6">
                 {customerLoading ? "Salvando..." : editingCustomerId ? "Salvar alterações" : "Cadastrar contato"}
               </PrimaryAction>
             </div>
@@ -13086,6 +13360,7 @@ export default function HomePage() {
                   {currentUser.permissions["quickReplies.view"] ? <RailButton icon={Zap} label="Respostas rápidas" expanded active={activeWorkspace === "quickReplies"} onClick={() => setActiveWorkspace("quickReplies")} /> : null}
                   {currentUser.permissions["api.view"] ? <RailButton icon={Code2} label="API" expanded active={activeWorkspace === "api"} onClick={() => setActiveWorkspace("api")} /> : null}
                   {currentUser.permissions["contacts.view"] ? <RailButton icon={Users} label="Contatos" expanded active={activeWorkspace === "contacts"} onClick={() => setActiveWorkspace("contacts")} /> : null}
+                  {currentUser.permissions["contacts.view"] ? <RailButton icon={Building2} label="Empresas" expanded active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
                   {currentUser.permissions["calendar.view"] ? <RailButton icon={Calendar} label="Agendamentos" expanded active={activeWorkspace === "calendar"} onClick={() => setActiveWorkspace("calendar")} /> : null}
                   {currentUser.permissions["automations.view"] ? <RailButton icon={Workflow} label="Automações" expanded active={activeWorkspace === "automations"} onClick={() => setActiveWorkspace("automations")} /> : null}
                 </div>
@@ -13106,6 +13381,7 @@ export default function HomePage() {
               {currentUser.permissions["quickReplies.view"] ? <RailButton icon={Zap} label="Respostas rápidas" expanded={showRail} active={activeWorkspace === "quickReplies"} onClick={() => setActiveWorkspace("quickReplies")} /> : null}
               {currentUser.permissions["api.view"] ? <RailButton icon={Code2} label="API" expanded={showRail} active={activeWorkspace === "api"} onClick={() => setActiveWorkspace("api")} /> : null}
               {currentUser.permissions["contacts.view"] ? <RailButton icon={Users} label="Contatos" expanded={showRail} active={activeWorkspace === "contacts"} onClick={() => setActiveWorkspace("contacts")} /> : null}
+              {currentUser.permissions["contacts.view"] ? <RailButton icon={Building2} label="Empresas" expanded={showRail} active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
               {currentUser.permissions["calendar.view"] ? <RailButton icon={Calendar} label="Agendamentos" expanded={showRail} active={activeWorkspace === "calendar"} onClick={() => setActiveWorkspace("calendar")} /> : null}
               {currentUser.permissions["automations.view"] ? <RailButton icon={Workflow} label="Automações" expanded={showRail} active={activeWorkspace === "automations"} onClick={() => setActiveWorkspace("automations")} /> : null}
             </div>
@@ -13124,7 +13400,7 @@ export default function HomePage() {
                       aria-label="Buscar por nome, telefone, mensagem, fila, agente ou instância"
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
-                      placeholder="Nome, telefone, mensagem, fila, agente ou instância"
+                      placeholder="Buscar por nome, telefone, mensagem, fila, agente ou instância"
                       className="h-11 w-full rounded-full border border-slate-300 bg-white pl-10 pr-10 text-sm text-slate-700 outline-none transition focus:border-slate-400"
                     />
                     {searchQuery ? (

@@ -350,8 +350,8 @@ async function dirtyRecordIds(app: FastifyInstance, resource: CrmResource) {
   const externalId = resource === 'companies' ? 'crm_company_id' : 'crm_contact_id';
   return app.prisma.$queryRawUnsafe<Array<{ id: string }>>(
     'SELECT id::text AS id FROM ' + table
-      + ' WHERE (' + externalId + ' IS NOT NULL AND updated_at > COALESCE(crm_synced_at, $1::timestamptz))'
-      + ' OR (' + externalId + ' IS NULL AND crm_sync_enabled = TRUE)'
+      + ' WHERE crm_sync_enabled = TRUE'
+      + ' AND (' + externalId + ' IS NULL OR updated_at > COALESCE(crm_synced_at, $1::timestamptz))'
       + ' ORDER BY updated_at ASC LIMIT $2',
     new Date(0),
     200,
