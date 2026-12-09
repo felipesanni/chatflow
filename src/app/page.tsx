@@ -37,6 +37,7 @@ import {
   Settings,
   ShieldCheck,
   Smile,
+  SlidersHorizontal,
   Square,
   Smartphone,
   Trash2,
@@ -2535,6 +2536,8 @@ export default function HomePage() {
   const [selectedQueueFilter, setSelectedQueueFilter] = React.useState<string>("all");
   const [selectedAgentFilter, setSelectedAgentFilter] = React.useState<string>("all");
   const [selectedInstanceFilter, setSelectedInstanceFilter] = React.useState<string>("all");
+  const [ticketFiltersOpen, setTicketFiltersOpen] = React.useState(false);
+  const ticketFiltersContainerRef = React.useRef<HTMLDivElement>(null);
   const [showTicketDetails, setShowTicketDetails] = React.useState(false);
   const [ticketHistoryViewer, setTicketHistoryViewer] = React.useState<null | {
     ticketId: string;
@@ -3378,6 +3381,32 @@ export default function HomePage() {
     return Array.from(options, ([id, name]) => ({ id, name }))
       .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
   }, [instances, tickets]);
+
+  const activeTicketFilterCount =
+    Number(selectedQueueFilter !== "all")
+    + Number(selectedAgentFilter !== "all")
+    + Number(selectedInstanceFilter !== "all");
+
+  React.useEffect(() => {
+    if (!ticketFiltersOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !ticketFiltersContainerRef.current?.contains(event.target)) {
+        setTicketFiltersOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTicketFiltersOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [ticketFiltersOpen]);
 
   const scopedTickets = React.useMemo(() => {
     const search = searchQuery.trim().toLowerCase();
@@ -13068,56 +13097,117 @@ export default function HomePage() {
                         />
                     </div>
                   </div>
-                  <div className="grid min-w-0 grid-cols-3 gap-2">
-                    <div className="relative min-w-0">
-                      <select
-                        aria-label="Filtrar atendimentos por fila"
-                        value={selectedQueueFilter}
-                        onChange={(event) => setSelectedQueueFilter(event.target.value)}
-                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
+                  <div className="relative" ref={ticketFiltersContainerRef}>
+                    <button
+                      type="button"
+                      aria-label="Abrir filtros de atendimentos"
+                      aria-expanded={ticketFiltersOpen}
+                      aria-controls="ticket-filters-panel"
+                      onClick={() => setTicketFiltersOpen((current) => !current)}
+                      className={`flex h-9 w-full items-center justify-between rounded-[16px] border px-3 text-[11px] outline-none transition-[transform,border-color,background-color,color] duration-150 active:scale-[0.98] ${ticketFiltersOpen || activeTicketFilterCount > 0 ? "border-[#1A1C32] bg-slate-50 text-[#1A1C32]" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        <span>Filtros</span>
+                        {activeTicketFilterCount > 0 ? (
+                          <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#1A1C32] px-1 text-[9px] font-bold text-white">
+                            {activeTicketFilterCount}
+                          </span>
+                        ) : null}
+                      </span>
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-150 ${ticketFiltersOpen ? "rotate-180" : ""}`} />
+                    </button>
+
+                    {ticketFiltersOpen ? (
+                      <div
+                        id="ticket-filters-panel"
+                        role="dialog"
+                        aria-label="Filtros de atendimentos"
+                        className="absolute right-0 top-full z-50 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-black/5"
                       >
-                        <option value="all">Todas as filas</option>
-                        <option value="without-queue">Sem fila</option>
-                        {queues.map((queue) => (
-                          <option key={queue.id} value={queue.id}>
-                            {queue.name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    </div>
-                    <div className="relative min-w-0">
-                      <select
-                        aria-label="Filtrar atendimentos por agente"
-                        value={selectedAgentFilter}
-                        onChange={(event) => setSelectedAgentFilter(event.target.value)}
-                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
-                      >
-                        <option value="all">Todos os agentes</option>
-                        {ticketAgentFilterOptions.map((agent) => (
-                          <option key={agent.id} value={agent.id}>
-                            {agent.name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    </div>
-                    <div className="relative min-w-0">
-                      <select
-                        aria-label="Filtrar atendimentos por instância"
-                        value={selectedInstanceFilter}
-                        onChange={(event) => setSelectedInstanceFilter(event.target.value)}
-                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
-                      >
-                        <option value="all">Todas as instâncias</option>
-                        {ticketInstanceFilterOptions.map((instance) => (
-                          <option key={instance.id} value={instance.id}>
-                            {instance.name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    </div>
+                        <div className="mb-3 flex items-start justify-between gap-3">
+                          <div>
+                            <div className="text-xs font-semibold text-slate-800">Filtrar atendimentos</div>
+                            <div className="mt-0.5 text-[10px] text-slate-400">Os filtros são aplicados em conjunto.</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedQueueFilter("all");
+                              setSelectedAgentFilter("all");
+                              setSelectedInstanceFilter("all");
+                            }}
+                            disabled={activeTicketFilterCount === 0}
+                            className="rounded-lg px-2 py-1 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:text-slate-300"
+                          >
+                            Limpar
+                          </button>
+                        </div>
+
+                        <div className="space-y-3">
+                          <label className="block">
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Fila</span>
+                            <span className="relative mt-1 block">
+                              <select
+                                aria-label="Filtrar atendimentos por fila"
+                                value={selectedQueueFilter}
+                                onChange={(event) => setSelectedQueueFilter(event.target.value)}
+                                className="h-9 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-xs text-slate-700 outline-none transition hover:bg-slate-50 focus:border-slate-400"
+                              >
+                                <option value="all">Todas as filas</option>
+                                <option value="without-queue">Sem fila</option>
+                                {queues.map((queue) => (
+                                  <option key={queue.id} value={queue.id}>
+                                    {queue.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            </span>
+                          </label>
+
+                          <label className="block">
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Agente</span>
+                            <span className="relative mt-1 block">
+                              <select
+                                aria-label="Filtrar atendimentos por agente"
+                                value={selectedAgentFilter}
+                                onChange={(event) => setSelectedAgentFilter(event.target.value)}
+                                className="h-9 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-xs text-slate-700 outline-none transition hover:bg-slate-50 focus:border-slate-400"
+                              >
+                                <option value="all">Todos os agentes</option>
+                                {ticketAgentFilterOptions.map((agent) => (
+                                  <option key={agent.id} value={agent.id}>
+                                    {agent.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            </span>
+                          </label>
+
+                          <label className="block">
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Instância</span>
+                            <span className="relative mt-1 block">
+                              <select
+                                aria-label="Filtrar atendimentos por instância"
+                                value={selectedInstanceFilter}
+                                onChange={(event) => setSelectedInstanceFilter(event.target.value)}
+                                className="h-9 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-3 pr-8 text-xs text-slate-700 outline-none transition hover:bg-slate-50 focus:border-slate-400"
+                              >
+                                <option value="all">Todas as instâncias</option>
+                                {ticketInstanceFilterOptions.map((instance) => (
+                                  <option key={instance.id} value={instance.id}>
+                                    {instance.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            </span>
+                          </label>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
