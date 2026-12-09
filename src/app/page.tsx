@@ -2533,6 +2533,8 @@ export default function HomePage() {
   const [showAllTickets, setShowAllTickets] = React.useState(false);
   const [showArchivedTickets, setShowArchivedTickets] = React.useState(false);
   const [selectedQueueFilter, setSelectedQueueFilter] = React.useState<string>("all");
+  const [selectedAgentFilter, setSelectedAgentFilter] = React.useState<string>("all");
+  const [selectedInstanceFilter, setSelectedInstanceFilter] = React.useState<string>("all");
   const [showTicketDetails, setShowTicketDetails] = React.useState(false);
   const [ticketHistoryViewer, setTicketHistoryViewer] = React.useState<null | {
     ticketId: string;
@@ -3353,6 +3355,30 @@ export default function HomePage() {
     [automationForm.actionMessage, automationMessageCursorPosition],
   );
 
+  const ticketAgentFilterOptions = React.useMemo(() => {
+    const options = new Map<string, string>();
+
+    agents.forEach((agent) => options.set(agent.id, agent.name));
+    tickets.forEach((ticket) => {
+      if (ticket.currentAgent) {
+        options.set(ticket.currentAgent.id, ticket.currentAgent.name);
+      }
+    });
+
+    return Array.from(options, ([id, name]) => ({ id, name }))
+      .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
+  }, [agents, tickets]);
+
+  const ticketInstanceFilterOptions = React.useMemo(() => {
+    const options = new Map<string, string>();
+
+    instances.forEach((instance) => options.set(instance.id, instance.name));
+    tickets.forEach((ticket) => options.set(ticket.whatsappInstance.id, ticket.whatsappInstance.name));
+
+    return Array.from(options, ([id, name]) => ({ id, name }))
+      .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
+  }, [instances, tickets]);
+
   const scopedTickets = React.useMemo(() => {
     const search = searchQuery.trim().toLowerCase();
 
@@ -3362,6 +3388,7 @@ export default function HomePage() {
       if (
         !isClosedTicketsWorkspace
         && (!showAllTickets || !canViewOtherTickets)
+        && selectedAgentFilter === "all"
         && ticket.currentAgent
         && ticket.currentAgent.id !== user?.id
       ) {
@@ -3377,6 +3404,14 @@ export default function HomePage() {
           return false;
         }
       } else if (selectedQueueFilter !== "all" && ticket.currentQueue?.id !== selectedQueueFilter) {
+        return false;
+      }
+
+      if (selectedAgentFilter !== "all" && ticket.currentAgent?.id !== selectedAgentFilter) {
+        return false;
+      }
+
+      if (selectedInstanceFilter !== "all" && ticket.whatsappInstance.id !== selectedInstanceFilter) {
         return false;
       }
 
@@ -3400,7 +3435,7 @@ export default function HomePage() {
         .toLowerCase()
         .includes(search);
     });
-  }, [canViewOtherTickets, customers, isClosedTicketsWorkspace, searchQuery, selectedQueueFilter, selectedTicketCustomer, selectedTicketId, showAllTickets, showOnlyUnread, tickets, user?.id]);
+  }, [canViewOtherTickets, customers, isClosedTicketsWorkspace, searchQuery, selectedAgentFilter, selectedInstanceFilter, selectedQueueFilter, selectedTicketCustomer, selectedTicketId, showAllTickets, showOnlyUnread, tickets, user?.id]);
 
   const visibleTickets = React.useMemo(() => {
     return scopedTickets.filter((ticket) => {
@@ -12978,7 +13013,7 @@ export default function HomePage() {
                     />
                   </div>
 
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                         {!isClosedTicketsWorkspace && canStartConversation ? (
                           <button
@@ -13032,12 +13067,14 @@ export default function HomePage() {
                           onClick={() => setShowOnlyUnread((current) => !current)}
                         />
                     </div>
-                    <div className="relative min-w-0 max-w-full">
+                  </div>
+                  <div className="grid min-w-0 grid-cols-3 gap-2">
+                    <div className="relative min-w-0">
                       <select
                         aria-label="Filtrar atendimentos por fila"
                         value={selectedQueueFilter}
                         onChange={(event) => setSelectedQueueFilter(event.target.value)}
-                        className="h-9 max-w-full appearance-none rounded-[16px] border border-slate-300 bg-white pl-3 pr-9 text-[11px] text-slate-600 outline-none transition hover:bg-slate-50"
+                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
                       >
                         <option value="all">Todas as filas</option>
                         <option value="without-queue">Sem fila</option>
@@ -13047,7 +13084,39 @@ export default function HomePage() {
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    </div>
+                    <div className="relative min-w-0">
+                      <select
+                        aria-label="Filtrar atendimentos por agente"
+                        value={selectedAgentFilter}
+                        onChange={(event) => setSelectedAgentFilter(event.target.value)}
+                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
+                      >
+                        <option value="all">Todos os agentes</option>
+                        {ticketAgentFilterOptions.map((agent) => (
+                          <option key={agent.id} value={agent.id}>
+                            {agent.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    </div>
+                    <div className="relative min-w-0">
+                      <select
+                        aria-label="Filtrar atendimentos por instância"
+                        value={selectedInstanceFilter}
+                        onChange={(event) => setSelectedInstanceFilter(event.target.value)}
+                        className="h-9 w-full min-w-0 appearance-none rounded-[16px] border border-slate-300 bg-white pl-2 pr-7 text-[10px] text-slate-600 outline-none transition hover:bg-slate-50"
+                      >
+                        <option value="all">Todas as instâncias</option>
+                        {ticketInstanceFilterOptions.map((instance) => (
+                          <option key={instance.id} value={instance.id}>
+                            {instance.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     </div>
                   </div>
                 </div>
@@ -13119,8 +13188,8 @@ export default function HomePage() {
                         ? "Nenhum ticket arquivado para os filtros atuais."
                         : showArchivedTickets
                           ? "Nenhum atendimento ou arquivado para os filtros atuais."
-                          : selectedQueueFilter !== "all"
-                            ? "Nenhum atendimento encontrado para a fila selecionada nesta categoria."
+                          : selectedQueueFilter !== "all" || selectedAgentFilter !== "all" || selectedInstanceFilter !== "all"
+                            ? "Nenhum atendimento encontrado para os filtros selecionados nesta categoria."
                             : "Nenhum atendimento nesta categoria."}
                       </div>
                     ) : (
