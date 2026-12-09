@@ -3412,9 +3412,9 @@ export default function HomePage() {
     const search = searchQuery
       .trim()
       .normalize("NFD")
-      .replace(/[\\u0300-\\u036f]/g, "")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase();
-    const searchTerms = search.split(/\\s+/).filter(Boolean);
+    const searchTerms = search.split(/\s+/).filter(Boolean);
 
     return tickets.filter((ticket) => {
       const matchedCustomer = findCustomerForTicket(ticket);
@@ -3469,7 +3469,7 @@ export default function HomePage() {
       ]
         .join(" ")
         .normalize("NFD")
-        .replace(/[\\u0300-\\u036f]/g, "")
+        .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase();
       const searchablePhoneDigits = [
         matchedCustomer?.phone ?? "",
