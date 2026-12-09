@@ -12,6 +12,9 @@ const envSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(3333),
   API_LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   API_PUBLIC_URL: z.string().url().optional(),
+  CRM_API_BASE_URL: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
+  CRM_API_TOKEN: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
+  CRM_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(86400).default(300),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1).optional(),
   QUEUE_WEBHOOK_CONCURRENCY: z.coerce.number().int().positive().default(4),
@@ -95,6 +98,10 @@ export function loadEnv(): AppEnv {
         'Invalid API environment: WEB_PUSH_VAPID_PUBLIC_KEY, WEB_PUSH_VAPID_PRIVATE_KEY e WEB_PUSH_SUBJECT devem ser configurados juntos.',
       );
     }
+  }
+
+  if (Boolean(parsed.data.CRM_API_BASE_URL) !== Boolean(parsed.data.CRM_API_TOKEN)) {
+    throw new Error('Invalid API environment: CRM_API_BASE_URL and CRM_API_TOKEN must be configured together.');
   }
 
   return parsed.data;

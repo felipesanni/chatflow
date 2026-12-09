@@ -17,6 +17,7 @@ import { dashboardRoutes } from './modules/dashboard/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { agentRoutes } from './modules/agents/routes.js';
 import { customerRoutes } from './modules/customers/routes.js';
+import { companyRoutes } from './modules/companies/routes.js';
 import { quickReplyRoutes } from './modules/quick-replies/routes.js';
 import { queueRoutes } from './modules/queues/routes.js';
 import { ticketRoutes } from './modules/tickets/routes.js';
@@ -29,6 +30,8 @@ import { externalRoutes } from './modules/external/routes.js';
 import { mcpRoutes } from './modules/mcp/routes.js';
 import { browserNotificationRoutes } from './modules/browser-notifications/routes.js';
 import { automationRoutes } from './modules/automations/routes.js';
+import { crmSyncRoutes } from './modules/crm-sync/routes.js';
+import { crmSyncRuntimePlugin } from './plugins/crm-sync-runtime.js';
 import { ZodError } from 'zod';
 
 export async function buildApp() {
@@ -61,12 +64,14 @@ export async function buildApp() {
   await app.register(evolutionSocketsPlugin);
   await app.register(automationsRuntimePlugin);
   await app.register(whatsappAttributionRuntimePlugin);
+  await app.register(crmSyncRuntimePlugin);
 
   await app.register(healthRoutes, { prefix: '/api' });
   await app.register(dashboardRoutes, { prefix: '/api' });
   await app.register(authRoutes, { prefix: '/api' });
   await app.register(agentRoutes, { prefix: '/api' });
   await app.register(customerRoutes, { prefix: '/api' });
+  await app.register(companyRoutes, { prefix: '/api' });
   await app.register(quickReplyRoutes, { prefix: '/api' });
   await app.register(queueRoutes, { prefix: '/api' });
   await app.register(ticketRoutes, { prefix: '/api' });
@@ -79,6 +84,7 @@ export async function buildApp() {
   await app.register(mcpRoutes, { prefix: '/api' });
   await app.register(browserNotificationRoutes, { prefix: '/api' });
   await app.register(automationRoutes, { prefix: '/api' });
+  await app.register(crmSyncRoutes, { prefix: '/api' });
 
   app.setErrorHandler((error, request, reply) => {
     request.log.error(error);
@@ -145,4 +151,3 @@ export async function buildApp() {
 
   return app;
 }
-

@@ -30,6 +30,16 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
   const customerDashboardVisibilitySchema = z.object({
     ignored: z.boolean(),
   });
+  const customerCompaniesSchema = z.object({
+    companies: z.array(z.object({
+      companyId: z.string().uuid(),
+      isPrimary: z.boolean().default(false),
+    })).max(100),
+  }).refine((value) => new Set(value.companies.map((item) => item.companyId)).size === value.companies.length, {
+    message: 'A lista nao pode repetir empresas.',
+  }).refine((value) => value.companies.filter((item) => item.isPrimary).length <= 1, {
+    message: 'Um contato pode ter no maximo uma empresa principal.',
+  });
 
   function normalizePhone(value: string | null | undefined) {
     if (!value) return null;
@@ -317,6 +327,66 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+  app.get('/customers/:customerId/companies', async (request, reply) => {
+    const access = await requirePermission(app, request, reply, 'contacts.view');
+    if (!access) return;
+
+    const params = z.object({ customerId: z.string().uuid() }).parse(request.params);
+    const customer = await app.prisma.customer.findUnique({ where: { id: params.customerId }, select: { id: true } });
+    if (!customer) return reply.notFound('Contato nao encontrado.');
+
+    const links = await app.prisma.companyContact.findMany({
+      where: { customerId: customer.id },
+      include: { company: true },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+    });
+    return {
+      items: links.map((link) => ({ ...link.company, isPrimary: link.isPrimary })),
+    };
+  });
+
+  app.put('/customers/:customerId/companies', async (request, reply) => {
+    const access = await requirePermission(app, request, reply, 'contacts.manage');
+    if (!access) return;
+
+    const params = z.object({ customerId: z.string().uuid() }).parse(request.params);
+    const body = customerCompaniesSchema.parse(request.body ?? {});
+    const customer = await app.prisma.customer.findUnique({ where: { id: params.customerId } });
+    if (!customer) return reply.notFound('Contato nao encontrado.');
+
+    const companyIds = [...new Set(body.companies.map((item) => item.companyId))];
+    const companies = companyIds.length
+      ? await app.prisma.company.findMany({ where: { id: { in: companyIds } } })
+      : [];
+    if (companies.length !== companyIds.length) return reply.notFound('Uma ou mais empresas nao foram encontradas.');
+
+    const companyById = new Map(companies.map((company) => [company.id, company]));
+    const primaryLink = body.companies.find((item) => item.isPrimary);
+    await app.prisma.$transaction(async (transaction) => {
+      await transaction.companyContact.deleteMany({ where: { customerId: customer.id } });
+      if (body.companies.length) {
+        await transaction.companyContact.createMany({
+          data: body.companies.map((item) => ({
+            companyId: item.companyId,
+            customerId: customer.id,
+            isPrimary: item.isPrimary,
+          })),
+        });
+      }
+      await transaction.customer.update({
+        where: { id: customer.id },
+        data: { companyName: primaryLink ? companyById.get(primaryLink.companyId)?.name ?? null : null },
+      });
+    });
+
+    return {
+      items: body.companies.map((item) => ({
+        ...companyById.get(item.companyId),
+        isPrimary: item.isPrimary,
+      })),
+    };
+  });
+
   app.get('/customers/:customerId', async (request, reply) => {
     const access = await requirePermission(app, request, reply, 'contacts.view');
     if (!access) return;
@@ -566,7 +636,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
 
     const existing = await app.prisma.customer.findUnique({
       where: { id: params.customerId },
-      select: { id: true, phoneE164: true },
+      select: { id: true, phoneE164: true, crmContactId: true, crmSyncEnabled: true },
     });
 
     if (!existing) {
@@ -612,6 +682,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         isNameManuallySet: true,
         dashboardExcludedAt: body.dashboardExcluded ? new Date() : null,
         dashboardExcludedByUserId: body.dashboardExcluded ? access.session.userId : null,
+        crmSyncEnabled: Boolean(existing.crmContactId) || existing.crmSyncEnabled,
       },
     });
 

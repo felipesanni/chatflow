@@ -186,23 +186,94 @@ model Agent {
   @@map("agents")
 }
 
+model Company {
+  id             String   @id @db.Uuid
+  crmCompanyId   String?  @unique @map("crm_company_id")
+  name           String
+  tradeName      String?  @map("trade_name")
+  logoUrl        String?  @map("logo_url")
+  type           String?
+  status         String   @default("active")
+  blockReason    String?  @map("block_reason")
+  cnaeCode       String?  @map("cnae_code")
+  cnaeDescription String? @map("cnae_description")
+  cnpj           String?
+  phone          String?
+  phoneNormalized String? @map("phone_normalized")
+  email          String?
+  emailNormalized String? @map("email_normalized")
+  website        String?
+  addressStreet  String?  @map("address_street")
+  addressNumber  String?  @map("address_number")
+  addressComplement String? @map("address_complement")
+  addressDistrict String? @map("address_district")
+  addressCity    String?  @map("address_city")
+  addressState   String?  @map("address_state")
+  addressZipCode String?  @map("address_zip_code")
+  segment        String?
+  companySize    String?  @map("company_size")
+  employeeCount  Int?     @map("employee_count")
+  crmUpdatedAt   DateTime? @map("crm_updated_at")
+  crmSyncedAt    DateTime? @map("crm_synced_at")
+  crmSyncEnabled Boolean  @default(false) @map("crm_sync_enabled")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  contactLinks   CompanyContact[]
+
+  @@index([name])
+  @@index([cnpj])
+  @@index([updatedAt(sort: Desc)])
+  @@map("companies")
+}
+
 model Customer {
   id             String   @id @db.Uuid
+  crmContactId   String?  @unique @map("crm_contact_id")
   name           String
   phoneE164      String?  @unique @map("phone_e164")
   avatarUrl      String?  @map("avatar_url")
   email          String?
   companyName    String?  @map("company_name")
   notes          String?
+  isFinancialContact Boolean @default(false) @map("is_financial_contact")
   isNameManuallySet Boolean @default(false) @map("is_name_manually_set")
   dashboardExcludedAt DateTime? @map("dashboard_excluded_at")
   dashboardExcludedByUserId String? @map("dashboard_excluded_by_user_id") @db.Uuid
+  crmUpdatedAt   DateTime? @map("crm_updated_at")
+  crmSyncedAt    DateTime? @map("crm_synced_at")
+  crmSyncEnabled Boolean  @default(false) @map("crm_sync_enabled")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
   dashboardExcludedByUser User? @relation("dashboard_excluded_by_user", fields: [dashboardExcludedByUserId], references: [id], onDelete: SetNull)
   tickets        Ticket[]
+  companyLinks   CompanyContact[]
 
   @@map("customers")
+}
+
+model CompanyContact {
+  companyId  String   @map("company_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  isPrimary  Boolean  @default(false) @map("is_primary")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, customerId])
+  @@index([customerId, isPrimary])
+  @@map("company_contacts")
+}
+
+model CrmSyncCheckpoint {
+  resource       String   @id
+  lastSyncedAt   DateTime? @map("last_synced_at")
+  lastAttemptAt  DateTime? @map("last_attempt_at")
+  lastError      String?  @map("last_error")
+  lastStats      Json?    @map("last_stats")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("crm_sync_checkpoints")
 }
 
 model Queue {
@@ -543,4 +614,3 @@ model QueueAgent {
   @@id([queueId, agentId])
   @@map("queue_agents")
 }
-

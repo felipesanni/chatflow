@@ -257,6 +257,77 @@ const operationalStatements = [
       ADD COLUMN IF NOT EXISTS is_bot_agent BOOLEAN NOT NULL DEFAULT FALSE;
   `,
   `
+    CREATE TABLE IF NOT EXISTS companies (
+      id UUID PRIMARY KEY,
+      crm_company_id TEXT UNIQUE,
+      name TEXT NOT NULL,
+      trade_name TEXT,
+      logo_url TEXT,
+      type TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      block_reason TEXT,
+      cnae_code TEXT,
+      cnae_description TEXT,
+      cnpj TEXT,
+      phone TEXT,
+      phone_normalized TEXT,
+      email TEXT,
+      email_normalized TEXT,
+      website TEXT,
+      address_street TEXT,
+      address_number TEXT,
+      address_complement TEXT,
+      address_district TEXT,
+      address_city TEXT,
+      address_state TEXT,
+      address_zip_code TEXT,
+      segment TEXT,
+      company_size TEXT,
+      employee_count INTEGER,
+      crm_updated_at TIMESTAMPTZ,
+      crm_synced_at TIMESTAMPTZ,
+      crm_sync_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS companies_name_idx ON companies(name);
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS companies_cnpj_idx ON companies(cnpj);
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_url TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS block_reason TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS cnae_code TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS cnae_description TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS phone_normalized TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS email_normalized TEXT;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS crm_updated_at TIMESTAMPTZ;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS crm_synced_at TIMESTAMPTZ;
+  `,
+  `
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS crm_sync_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS companies_updated_at_idx ON companies(updated_at DESC);
+  `,
+  `
     CREATE TABLE IF NOT EXISTS customers (
       id UUID PRIMARY KEY,
       name TEXT NOT NULL,
@@ -268,9 +339,34 @@ const operationalStatements = [
       is_name_manually_set BOOLEAN NOT NULL DEFAULT FALSE,
       dashboard_excluded_at TIMESTAMPTZ,
       dashboard_excluded_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      crm_contact_id TEXT UNIQUE,
+      is_financial_contact BOOLEAN NOT NULL DEFAULT FALSE,
+      crm_updated_at TIMESTAMPTZ,
+      crm_synced_at TIMESTAMPTZ,
+      crm_sync_enabled BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `,
+  `
+    ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS is_financial_contact BOOLEAN NOT NULL DEFAULT FALSE;
+  `,
+  `
+    ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS crm_contact_id TEXT UNIQUE;
+  `,
+  `
+    ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS crm_updated_at TIMESTAMPTZ;
+  `,
+  `
+    ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS crm_synced_at TIMESTAMPTZ;
+  `,
+  `
+    ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS crm_sync_enabled BOOLEAN NOT NULL DEFAULT FALSE;
   `,
   `
     ALTER TABLE customers
@@ -296,6 +392,35 @@ const operationalStatements = [
   `
     CREATE INDEX IF NOT EXISTS customers_updated_at_id_idx
       ON customers(updated_at DESC, id DESC);
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS company_contacts (
+      company_id UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (company_id, customer_id)
+    );
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS company_contacts_one_primary_per_customer_idx
+      ON company_contacts(customer_id)
+      WHERE is_primary = TRUE;
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS company_contacts_customer_id_idx
+      ON company_contacts(customer_id, is_primary);
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS crm_sync_checkpoints (
+      resource TEXT PRIMARY KEY,
+      last_synced_at TIMESTAMPTZ,
+      last_attempt_at TIMESTAMPTZ,
+      last_error TEXT,
+      last_stats JSONB,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `,
   `
     CREATE TABLE IF NOT EXISTS queues (
@@ -766,4 +891,3 @@ export async function ensureOperationalSchema(app: FastifyInstance) {
     await app.prisma.$executeRawUnsafe(statement);
   }
 }
-

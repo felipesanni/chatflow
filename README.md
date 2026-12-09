@@ -35,6 +35,9 @@ Voce pode importar este repositorio no GitHub e criar tres servicos, ou usar o `
 - `ADMIN_BOOTSTRAP_EMAIL`
 - `ADMIN_BOOTSTRAP_PASSWORD`
 - `ADMIN_BOOTSTRAP_NAME`
+- `CRM_API_BASE_URL` (URL do CRM, configurada somente no servico da API)
+- `CRM_API_TOKEN` (token Bearer do CRM, somente no servico da API)
+- `CRM_SYNC_INTERVAL_SECONDS` (intervalo da sincronizacao, padrao: 300)
 
 ### Variaveis importantes do web
 
@@ -89,6 +92,18 @@ Voce pode importar este repositorio no GitHub e criar tres servicos, ou usar o `
 - cadastro de filas
 - vinculacao de agentes em filas
 - atualizacao realtime via `Socket.IO`
+
+## Integracao com o CRM
+
+- O CRM continua sendo a fonte principal de empresas e contatos; o ChatFlow guarda uma copia operacional ligada por IDs externos.
+- Empresas sao entidades separadas. Contatos podem estar ligados a varias empresas, com uma relacao principal.
+- A API do ChatFlow consulta as rotas `/api/v1/companies` e `/api/v1/contacts` do CRM a cada cinco minutos por padrao, usando paginacao e `updatedAt`. `CRM_API_BASE_URL` deve apontar para a raiz publica do CRM, sem acrescentar `/api/v1`.
+- Alteracoes locais em registros ja vinculados voltam ao CRM com `If-Match`; conflitos priorizam a versao mais recente do CRM.
+- Contatos criados ao receber mensagens permanecem leads locais durante o atendimento e a triagem. Eles nao sao exportados automaticamente; apos a qualificacao, um operador pode chamar `POST /api/crm-sync/contacts/:customerId/push`, que procura uma correspondencia por telefone e cria no CRM quando nao encontra uma unica correspondencia.
+- Empresas criadas localmente tambem ficam no ChatFlow ate um operador chamar `POST /api/crm-sync/companies/:companyId/push`. Empresas e contatos vinculados ao CRM passam a sincronizar alteracoes elegiveis nos ciclos seguintes.
+- Empresas podem ser consultadas, criadas e atualizadas por `GET/POST /api/companies` e `GET/PUT /api/companies/:companyId`. Vinculos de empresas de um contato sao lidos e atualizados por `GET/PUT /api/customers/:customerId/companies`.
+- Administradores podem consultar `GET /api/crm-sync/status` e iniciar uma rodada com `POST /api/crm-sync/run`.
+- O token do CRM nunca vai para o navegador. Sem as variaveis `CRM_API_BASE_URL` e `CRM_API_TOKEN`, a sincronizacao fica desativada e o ChatFlow continua operando.
 
 ## Estrutura atual
 
