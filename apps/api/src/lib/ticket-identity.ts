@@ -1,6 +1,28 @@
 import { Prisma } from '@prisma/client';
 
 export const ACTIVE_TICKET_STATUSES = ['open', 'pending'] as const;
+export const CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS = 24 * 60 * 60 * 1_000;
+export const CLOSED_TICKET_CONTINUATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export function getRecentClosedTicketWindow(referenceTime: Date) {
+  return {
+    closedAtFrom: new Date(referenceTime.getTime() - CLOSED_TICKET_AUTO_REOPEN_WINDOW_MS),
+    closedAtTo: referenceTime,
+  };
+}
+
+export function selectUniqueTicketToAutoReopen<T>(tickets: readonly T[]) {
+  return tickets.length === 1 ? tickets[0] ?? null : null;
+}
+
+export function isRecentClosedTicketContinuation(closedAt: Date | null | undefined, continuationStartAt: Date) {
+  if (!closedAt) {
+    return false;
+  }
+
+  const elapsedSinceClose = continuationStartAt.getTime() - closedAt.getTime();
+  return elapsedSinceClose > 0 && elapsedSinceClose <= CLOSED_TICKET_CONTINUATION_WINDOW_MS;
+}
 
 export interface TicketChatIdentity {
   canonicalChatId: string | null;
@@ -163,6 +185,41 @@ export function buildActiveTicketIdentityWhere(
     whatsappInstanceId,
     isGroup: identity.isGroup,
     status: { in: [...ACTIVE_TICKET_STATUSES] },
+    ...(orConditions.length > 0
+      ? { OR: orConditions }
+      : { externalChatId: '__unmatchable__' }),
+  };
+}
+
+export function buildRecentClosedTicketIdentityWhere(
+  whatsappInstanceId: string,
+  identity: TicketChatIdentity,
+  params: {
+    closedAtFrom: Date;
+    closedAtTo: Date;
+    aliasTicketIds?: string[];
+  },
+): Prisma.TicketWhereInput {
+  const orConditions: Prisma.TicketWhereInput[] = [
+    ...(identity.lookupChatIds.length > 0
+      ? [{ externalChatId: { in: identity.lookupChatIds } }]
+      : []),
+    ...(identity.contactId
+      ? [{ externalContactId: identity.contactId }]
+      : []),
+    ...((params.aliasTicketIds ?? []).length > 0
+      ? [{ id: { in: params.aliasTicketIds } }]
+      : []),
+  ];
+
+  return {
+    whatsappInstanceId,
+    isGroup: false,
+    status: 'closed',
+    closedAt: {
+      gte: params.closedAtFrom,
+      lte: params.closedAtTo,
+    },
     ...(orConditions.length > 0
       ? { OR: orConditions }
       : { externalChatId: '__unmatchable__' }),

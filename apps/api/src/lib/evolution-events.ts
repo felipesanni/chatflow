@@ -7,15 +7,19 @@ import { decryptSecret } from './secrets.js';
 import { fetchEvolutionGroupName, fetchEvolutionProfilePictureUrl } from './evolution-client.js';
 import { notifyInboundTicketMessage } from './inbound-notifications.js';
 import { processAutomationMessageReceived } from './automations-engine.js';
+import { redactEvolutionSensitiveFields } from './evolution-debug.js';
 import {
   attachWhatsAppAttributionToTicket,
   extractWhatsAppAttributionMarker,
 } from './whatsapp-attribution.js';
 import {
   buildActiveTicketIdentityWhere,
+  buildRecentClosedTicketIdentityWhere,
   buildTicketAliasCandidates,
   buildTicketChatIdentity,
+  getRecentClosedTicketWindow,
   normalizeTicketIdentityPhone,
+  selectUniqueTicketToAutoReopen,
   withScopedAdvisoryLock,
   withTicketIdentityLock,
 } from './ticket-identity.js';
@@ -862,7 +866,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           body: parsed.body,
           contentType: parsed.contentType,
           senderNameSnapshot: parsed.pushName ?? parsed.phone ?? existingMessage.senderNameSnapshot,
-          rawPayload: parsed.rawPayload as Prisma.InputJsonValue,
+          rawPayload: redactEvolutionSensitiveFields(parsed.rawPayload) as Prisma.InputJsonValue,
           editedAt: parsed.editedAt ?? new Date(),
         },
       });
@@ -1283,6 +1287,74 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           });
 
           if (!existingTicket) {
+            const inboundMessageAt = parsed.messageTimestamp ?? new Date();
+            const canReopenRecentClosedTicket =
+              !parsed.fromMe
+              && !parsed.isGroup
+              && !isOpaqueDirectChatJid(resolvedExternalChatId)
+              && preliminaryAliasCandidates.length > 0;
+
+            if (canReopenRecentClosedTicket) {
+              const matchingAliases = await tx.ticketChatAlias.findMany({
+                where: {
+                  whatsappInstanceId: instance.id,
+                  alias: { in: preliminaryAliasCandidates },
+                },
+                select: { ticketId: true },
+              });
+              const closedTicketWindow = getRecentClosedTicketWindow(inboundMessageAt);
+              const recentClosedTickets = await tx.ticket.findMany({
+                where: buildRecentClosedTicketIdentityWhere(instance.id, chatIdentity, {
+                  ...closedTicketWindow,
+                  aliasTicketIds: matchingAliases.map((item) => item.ticketId),
+                }),
+                orderBy: { closedAt: 'desc' },
+                take: 2,
+              });
+              const closedTicketToReopen = selectUniqueTicketToAutoReopen(recentClosedTickets);
+
+              if (closedTicketToReopen) {
+                const closedTicket = closedTicketToReopen;
+                const reopenedTicket = await tx.ticket.update({
+                  where: { id: closedTicket.id },
+                  data: {
+                    customerId: customer?.id ?? closedTicket.customerId,
+                    currentAgentId: null,
+                    currentQueueId: closedTicket.currentQueueId ?? instance.defaultQueueId ?? null,
+                    externalChatId: canPromoteResolvedChatId ? resolvedExternalChatId : closedTicket.externalChatId,
+                    externalContactId: chatIdentity.contactId ?? closedTicket.externalContactId,
+                    customerNameSnapshot: ensureTicketDisplayName(
+                      parsedWithResolvedGroupName,
+                      customer?.name ?? closedTicket.customerNameSnapshot,
+                    ),
+                    customerAvatarUrl: customerAvatarUrl ?? closedTicket.customerAvatarUrl,
+                    status: 'pending',
+                    unreadCount: { increment: 1 },
+                    lastMessagePreview: parsed.body,
+                    lastMessageAt: inboundMessageAt,
+                    closedReason: null,
+                    closedAt: null,
+                    updatedAt: new Date(),
+                  },
+                });
+
+                await tx.ticketEvent.create({
+                  data: {
+                    id: randomUUID(),
+                    ticketId: reopenedTicket.id,
+                    eventType: 'reopened',
+                    metadata: {
+                      source: 'incoming_customer_message',
+                      automatic: true,
+                      previousClosedAt: closedTicket.closedAt?.toISOString() ?? null,
+                    },
+                  },
+                });
+
+                return reopenedTicket;
+              }
+            }
+
             const createdTicket = await tx.ticket.create({
               data: {
                 id: randomUUID(),
@@ -1376,7 +1448,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           body: parsed.body,
           attributionClickId,
           senderNameSnapshot: parsed.pushName ?? parsed.phone ?? parsed.remoteJid,
-          rawPayload: parsed.rawPayload as Prisma.InputJsonValue,
+          rawPayload: redactEvolutionSensitiveFields(parsed.rawPayload) as Prisma.InputJsonValue,
           replyToMessageId: replyToMessage?.id ?? null,
         },
       });
@@ -1467,4 +1539,3 @@ export function pickEvolutionIncomingSecret(headers: Record<string, unknown>, qu
     ?? pickHeaderSecret(headers['x-chatflow-secret'])
     ?? (typeof query.secret === 'string' ? query.secret : null);
 }
-
