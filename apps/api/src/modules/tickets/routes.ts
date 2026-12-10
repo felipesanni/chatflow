@@ -135,7 +135,7 @@ const ticketCustomerSelect = {
     take: 1,
     select: {
       company: {
-        select: { name: true, tradeName: true },
+        select: { name: true, tradeName: true, type: true },
       },
     },
   },
