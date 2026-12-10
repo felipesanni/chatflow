@@ -5047,6 +5047,7 @@ export default function HomePage() {
     const socket = io(SOCKET_URL, {
       withCredentials: true,
       transports: ["websocket", "polling"],
+      tryAllTransports: true,
     });
 
     socketRef.current = socket;
@@ -5060,6 +5061,9 @@ export default function HomePage() {
       }
     };
     socket.on("connect", () => {
+      setPanelMessage((current) => current === "Conexão em tempo real indisponível. O painel continua funcionando por atualização periódica."
+        ? null
+        : current);
       const workspace = activeWorkspaceRef.current;
       const isTicketWorkspace = workspace === "tickets" || workspace === "closedTickets";
 
