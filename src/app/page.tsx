@@ -2431,12 +2431,14 @@ function SafeAvatar({
   alt,
   className,
   textClassName,
+  enlargeOnClick = false,
 }: {
   src?: string | null;
   name: string;
   alt: string;
   className: string;
   textClassName?: string;
+  enlargeOnClick?: boolean;
 }) {
   const [imageFailed, setImageFailed] = React.useState(false);
 
@@ -2445,16 +2447,32 @@ function SafeAvatar({
   }, [src]);
 
   const showImage = Boolean(src) && !imageFailed;
+  const image = (
+    <img
+      src={src ?? undefined}
+      alt={alt}
+      className="h-full w-full object-cover"
+      onError={() => setImageFailed(true)}
+    />
+  );
 
   return (
     <div className={className}>
       {showImage ? (
-        <img
-          src={src ?? undefined}
-          alt={alt}
-          className="h-full w-full object-cover"
-          onError={() => setImageFailed(true)}
-        />
+        enlargeOnClick && src ? (
+          <PhotoProvider maskOpacity={0.78}>
+            <PhotoView src={src}>
+              <button
+                type="button"
+                aria-label={`Ampliar ${alt.toLocaleLowerCase("pt-BR")}`}
+                title="Clique para ampliar a foto"
+                className="block h-full w-full cursor-zoom-in rounded-full border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
+              >
+                {image}
+              </button>
+            </PhotoView>
+          </PhotoProvider>
+        ) : image
       ) : (
         <span className={textClassName}>{initials(name)}</span>
       )}
@@ -11501,6 +11519,7 @@ export default function HomePage() {
                         name={selectedCustomer?.name ?? selectedTicket.customerName}
                         alt={`Foto de ${selectedCustomer?.name ?? selectedTicket.customerName}`}
                         className="mx-auto grid h-24 w-24 place-items-center overflow-hidden rounded-full bg-slate-200 text-2xl font-semibold text-slate-600"
+                        enlargeOnClick={!selectedTicket.isGroup}
                       />
                       <div className="mt-4 text-center">
                         <div className="text-xl font-semibold text-slate-900">{selectedTicketDisplayName}</div>
