@@ -13,6 +13,7 @@ import {
   attachWhatsAppAttributionToTicket,
   extractWhatsAppAttributionMarker,
 } from './whatsapp-attribution.js';
+import { mergeClosedTicketRecords } from './ticket-merging.js';
 import {
   buildActiveTicketIdentityWhere,
   buildRecentClosedTicketIdentityWhere,
@@ -1238,7 +1239,8 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
       || Boolean(chatIdentity.contactId)
       || !isOpaqueDirectChatJid(resolvedExternalChatId);
 
-    const ticket = preMatchedOutboundMessage
+    const autoMergedTicketIds: string[] = [];
+    let ticket = preMatchedOutboundMessage
       ? await app.prisma.ticket.update({
           where: { id: preMatchedOutboundMessage.ticket.id },
           data: {
@@ -1306,7 +1308,11 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
                   ...closedTicketWindow,
                   aliasTicketIds: matchingAliases.map((item) => item.ticketId),
                 }),
-                orderBy: { closedAt: 'desc' },
+                orderBy: [
+                  { closedAt: 'desc' },
+                  { updatedAt: 'desc' },
+                  { id: 'desc' },
+                ],
                 take: 2,
               });
               const closedTicketToReopen = selectUniqueTicketToAutoReopen(recentClosedTickets);
@@ -1399,6 +1405,68 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
             },
           });
         });
+
+    if (
+      !parsed.fromMe
+      && !parsed.isGroup
+      && !isOpaqueDirectChatJid(resolvedExternalChatId)
+      && preliminaryAliasCandidates.length > 0
+    ) {
+      const inboundMessageAt = parsed.messageTimestamp ?? new Date();
+      const closedTicketWindow = getSameDayClosedTicketWindow(inboundMessageAt);
+      const activeTicketId = ticket.id;
+      const sameDayMerge = await withTicketIdentityLock(app.prisma, {
+        whatsappInstanceId: instance.id,
+        canonicalChatId: chatIdentity.canonicalChatId ?? resolvedExternalChatId,
+      }, async (tx) => {
+        const activePrimary = await tx.ticket.findFirst({
+          where: {
+            id: activeTicketId,
+            whatsappInstanceId: instance.id,
+            isGroup: false,
+            status: { in: ['open', 'pending'] },
+          },
+        });
+        if (!activePrimary) {
+          return null;
+        }
+
+        const matchingAliases = await tx.ticketChatAlias.findMany({
+          where: {
+            whatsappInstanceId: instance.id,
+            alias: { in: preliminaryAliasCandidates },
+          },
+          select: { ticketId: true },
+        });
+        const sameDayClosedTickets = await tx.ticket.findMany({
+          where: buildRecentClosedTicketIdentityWhere(instance.id, chatIdentity, {
+            ...closedTicketWindow,
+            aliasTicketIds: matchingAliases.map((item) => item.ticketId),
+          }),
+          orderBy: [
+            { closedAt: 'desc' },
+            { updatedAt: 'desc' },
+            { id: 'desc' },
+          ],
+        });
+        if (sameDayClosedTickets.length === 0) {
+          return null;
+        }
+
+        return mergeClosedTicketRecords(tx, activePrimary, sameDayClosedTickets, {
+          actorUserId: null,
+          auditMetadata: {
+            source: 'automatic_same_day_merge',
+            automatic: true,
+          },
+        });
+      });
+
+      if (sameDayMerge) {
+        autoMergedTicketIds.push(...sameDayMerge.mergedTicketIds);
+        ticket = sameDayMerge.primaryTicket;
+      }
+    }
 
     await app.prisma.$transaction(async (tx) => {
       await persistTicketAliases(tx, {
@@ -1507,6 +1575,12 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           }, 'Falha ao processar automacao para mensagem recebida.');
         });
       }
+    }
+
+    if (autoMergedTicketIds.length > 0) {
+      app.io.emit('ticket.updated', {
+        bulkDeletedTicketIds: autoMergedTicketIds,
+      });
     }
 
     app.io.emit('ticket.updated', {

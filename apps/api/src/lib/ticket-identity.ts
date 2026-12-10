@@ -49,10 +49,6 @@ export function getSameDayClosedTicketWindow(referenceTime: Date) {
   };
 }
 
-export function selectUniqueTicketToAutoReopen<T>(tickets: readonly T[]) {
-  return tickets.length === 1 ? tickets[0] ?? null : null;
-}
-
 export function isRecentClosedTicketContinuation(closedAt: Date | null | undefined, continuationStartAt: Date) {
   if (!closedAt) {
     return false;
@@ -262,6 +258,10 @@ export function buildRecentClosedTicketIdentityWhere(
       ? { OR: orConditions }
       : { externalChatId: '__unmatchable__' }),
   };
+}
+
+export function selectUniqueTicketToAutoReopen<T>(tickets: readonly T[]) {
+  return tickets.length === 1 ? tickets[0] ?? null : null;
 }
 
 type PrismaTransactionalClient = {
