@@ -446,7 +446,7 @@ function formatCompanyTypeLabel(type?: string | null) {
   const value = type?.trim();
   if (!value) return null;
 
-  const normalized = value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if (normalized === "lead" || normalized === "prospect") return "Lead";
   if (normalized === "cliente" || normalized === "client" || normalized === "customer") return "Cliente";
 
