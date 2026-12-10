@@ -10,22 +10,101 @@ const dashboardQuerySchema = z.object({
   agentId: z.string().uuid().optional(),
 });
 
-function startOfDay(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const DASHBOARD_TIME_ZONE = 'America/Sao_Paulo';
+const DASHBOARD_DATE_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: DASHBOARD_TIME_ZONE,
+  calendar: 'gregory',
+  numberingSystem: 'latn',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+type CalendarDateParts = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+};
+
+function getCalendarDateParts(date: Date): CalendarDateParts {
+  const parts = DASHBOARD_DATE_PARTS_FORMATTER.formatToParts(date);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: value('year'),
+    month: value('month'),
+    day: value('day'),
+    hour: value('hour'),
+    minute: value('minute'),
+    second: value('second'),
+  };
+}
+
+function getDashboardTimeZoneOffsetMs(date: Date) {
+  const parts = getCalendarDateParts(date);
+  const localTimeAsUtc = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+  );
+  return localTimeAsUtc - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+function startOfCalendarDateInDashboardTimeZone(parts: CalendarDateParts) {
+  const targetUtc = Date.UTC(parts.year, parts.month - 1, parts.day);
+  let timestamp = targetUtc;
+
+  // Resolve local midnight using the configured IANA time zone rather than
+  // the container's default time zone.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const nextTimestamp = targetUtc - getDashboardTimeZoneOffsetMs(new Date(timestamp));
+    if (nextTimestamp === timestamp) return new Date(timestamp);
+    timestamp = nextTimestamp;
+  }
+
+  return new Date(timestamp);
+}
+
+function shiftCalendarDate(parts: CalendarDateParts, days: number): CalendarDateParts {
+  const shifted = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    hour: 0,
+    minute: 0,
+    second: 0,
+  };
+}
+
+function calendarDateKey(parts: CalendarDateParts) {
+  return `${String(parts.year).padStart(4, '0')}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+function compareCalendarDates(left: CalendarDateParts, right: CalendarDateParts) {
+  return Date.UTC(left.year, left.month - 1, left.day) - Date.UTC(right.year, right.month - 1, right.day);
 }
 
 function buildRange(range: 'today' | '7d' | '30d') {
   const now = new Date();
   const end = now;
-  const start = startOfDay(now);
+  const today = getCalendarDateParts(now);
 
   if (range === 'today') {
-    return { key: range, label: 'Hoje', from: start, to: end };
+    return { key: range, label: 'Hoje', from: startOfCalendarDateInDashboardTimeZone(today), to: end };
   }
 
   const days = range === '7d' ? 7 : 30;
-  const from = new Date(start);
-  from.setDate(from.getDate() - (days - 1));
+  const from = startOfCalendarDateInDashboardTimeZone(shiftCalendarDate(today, -(days - 1)));
   return {
     key: range,
     label: range === '7d' ? 'Últimos 7 dias' : 'Últimos 30 dias',
@@ -308,6 +387,26 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
     const handleMinutes: number[] = [];
 
     const createdTicketMap = new Map(periodTickets.filter((ticket) => !ticket.isGroup).map((ticket) => [ticket.id, ticket]));
+    const acceptedEvents = createdTicketIds.length > 0
+      ? await app.prisma.ticketEvent.findMany({
+          where: {
+            ticketId: { in: createdTicketIds },
+            eventType: 'accepted',
+          },
+          select: {
+            ticketId: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
+    const firstAcceptanceByTicket = new Map<string, Date>();
+    for (const event of acceptedEvents) {
+      const ticket = createdTicketMap.get(event.ticketId);
+      if (ticket && event.createdAt >= ticket.createdAt && !firstAcceptanceByTicket.has(event.ticketId)) {
+        firstAcceptanceByTicket.set(event.ticketId, event.createdAt);
+      }
+    }
     const messagesByTicket = new Map<string, typeof createdTicketMessages>();
 
     for (const message of createdTicketMessages) {
@@ -322,11 +421,15 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
 
       const ticketMessages = messagesByTicket.get(ticketId) ?? [];
       const firstOutbound = ticketMessages.find((message) => message.direction === 'outbound' && message.createdAt >= ticket.createdAt);
+      const firstAcceptanceAt = firstAcceptanceByTicket.get(ticketId);
 
       if (firstOutbound) {
         const responseMinutes = minutesBetween(ticket.createdAt, firstOutbound.createdAt);
         firstResponseMinutes.push(responseMinutes);
-        acceptanceMinutes.push(responseMinutes);
+      }
+
+      if (firstAcceptanceAt) {
+        acceptanceMinutes.push(minutesBetween(ticket.createdAt, firstAcceptanceAt));
       }
     }
 
@@ -340,11 +443,12 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const daySeriesMap = new Map<string, { date: string; created: number; closed: number; inbound: number; outbound: number }>();
-    const cursor = new Date(range.from);
-    while (cursor <= range.to) {
-      const key = cursor.toISOString().slice(0, 10);
+    const lastCalendarDate = getCalendarDateParts(range.to);
+    let cursorCalendarDate = getCalendarDateParts(range.from);
+    while (compareCalendarDates(cursorCalendarDate, lastCalendarDate) <= 0) {
+      const key = calendarDateKey(cursorCalendarDate);
       daySeriesMap.set(key, { date: key, created: 0, closed: 0, inbound: 0, outbound: 0 });
-      cursor.setDate(cursor.getDate() + 1);
+      cursorCalendarDate = shiftCalendarDate(cursorCalendarDate, 1);
     }
 
     for (const ticket of periodTickets) {
@@ -352,13 +456,13 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
         continue;
       }
 
-      const createdKey = ticket.createdAt.toISOString().slice(0, 10);
+      const createdKey = calendarDateKey(getCalendarDateParts(ticket.createdAt));
       if (daySeriesMap.has(createdKey)) {
         daySeriesMap.get(createdKey)!.created += 1;
       }
 
       if (ticket.closedAt) {
-        const closedKey = ticket.closedAt.toISOString().slice(0, 10);
+        const closedKey = calendarDateKey(getCalendarDateParts(ticket.closedAt));
         if (daySeriesMap.has(closedKey)) {
           daySeriesMap.get(closedKey)!.closed += 1;
         }
@@ -366,7 +470,7 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
     }
 
     for (const message of periodNonGroupMessages) {
-      const key = message.createdAt.toISOString().slice(0, 10);
+      const key = calendarDateKey(getCalendarDateParts(message.createdAt));
       if (!daySeriesMap.has(key)) continue;
       if (message.direction === 'inbound') {
         daySeriesMap.get(key)!.inbound += 1;
