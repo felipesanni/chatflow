@@ -118,7 +118,7 @@ Para iniciar um deploy pelo GitHub, copie a URL secreta de `Deployments > Deploy
 - O CRM continua sendo a fonte principal de empresas e contatos; o ChatFlow guarda uma copia operacional ligada por IDs externos.
 - Empresas sao entidades separadas. Contatos podem estar ligados a varias empresas, com uma relacao principal.
 - No modulo de Empresas, operadores com permissao de gerenciamento podem pesquisar contatos por nome, telefone ou e-mail, associar varios de uma vez e marcar a empresa principal no vinculo.
-- Tickets exibem o contato seguido da razao social e do nome fantasia da empresa principal vinculada, preservando o nome antigo como alternativa para cadastros sem vinculo formal.
+- Tickets exibem o contato seguido do nome fantasia da empresa principal vinculada, usando a razao social ou o nome antigo como alternativa quando nao houver nome fantasia.
 - Ao iniciar, a API padroniza telefones brasileiros com o codigo `55` e consolida contatos duplicados com o mesmo numero, transferindo tickets e vinculos de empresas para a ficha mantida. Se o mesmo numero estiver ligado a IDs diferentes do CRM, as fichas ficam separadas e a API registra um aviso para revisao.
 - A API do ChatFlow consulta as rotas `/api/v1/companies` e `/api/v1/contacts` do CRM a cada cinco minutos por padrao, usando paginacao e `updatedAt`. `CRM_API_BASE_URL` deve apontar para a raiz publica do CRM, sem acrescentar `/api/v1`.
 - Alteracoes locais em registros ja vinculados voltam ao CRM com `If-Match`; conflitos priorizam a versao mais recente do CRM.

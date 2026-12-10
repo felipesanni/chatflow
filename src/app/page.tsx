@@ -438,10 +438,7 @@ type CompanyIdentity = {
 };
 
 function formatCompanyIdentity(company?: CompanyIdentity | null, legacyName?: string | null) {
-  const values = [company?.name, company?.tradeName]
-    .map((value) => value?.trim() ?? "")
-    .filter((value, index, all) => Boolean(value) && all.findIndex((candidate) => candidate.toLocaleLowerCase("pt-BR") === value.toLocaleLowerCase("pt-BR")) === index);
-  return values.length ? values.join(" - ") : legacyName?.trim() || null;
+  return company?.tradeName?.trim() || company?.name?.trim() || legacyName?.trim() || null;
 }
 
 type CustomerCompanyLink = {
