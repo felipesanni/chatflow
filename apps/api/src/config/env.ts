@@ -11,7 +11,7 @@ const envSchema = z.object({
   API_HOST: z.string().default('0.0.0.0'),
   API_PORT: z.coerce.number().int().positive().default(3333),
   API_LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  API_PUBLIC_URL: z.string().url().optional(),
+  API_PUBLIC_URL: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
   CRM_API_BASE_URL: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
   CRM_API_TOKEN: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
   CRM_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(86400).default(300),

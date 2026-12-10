@@ -656,6 +656,9 @@ type ApiAccessTokenItem = {
   id: string;
   name: string;
   tokenPrefix: string;
+  authType: "api_key" | "oauth";
+  oauthClientName: string | null;
+  expiresAt: string | null;
   accessMode: "read" | "read_write";
   canMergeTickets: boolean;
   allowedQueueIds: string[];
@@ -3140,7 +3143,7 @@ export default function HomePage() {
   }, [apiTokenAccessModeInput, apiTokenAllowedAgentIdsInput, apiTokenAllowedInstanceIdsInput, apiTokenAllowedQueueIdsInput, apiTokenCanMergeTicketsInput, apiTokenNameInput]);
   const handleUpdateApiToken = React.useCallback(async (
     tokenId: string,
-    changes: Partial<Pick<ApiAccessTokenItem, "accessMode" | "canMergeTickets" | "allowedQueueIds" | "allowedAgentIds" | "allowedInstanceIds">>,
+    changes: Partial<Pick<ApiAccessTokenItem, "isActive" | "accessMode" | "canMergeTickets" | "allowedQueueIds" | "allowedAgentIds" | "allowedInstanceIds">>,
   ) => {
     setApiTokenUpdatingId(tokenId);
     try {
@@ -4709,6 +4712,15 @@ export default function HomePage() {
   React.useEffect(() => {
     void refreshAuth();
   }, [refreshAuth]);
+
+  React.useEffect(() => {
+    if (loadingAuth || !user || typeof window === "undefined") return;
+    const pending = new URLSearchParams(window.location.search).get("mcp_oauth_pending");
+    if (!pending) return;
+    const authorizeUrl = new URL("/api-proxy/oauth/authorize", window.location.origin);
+    authorizeUrl.searchParams.set("pending", pending);
+    window.location.assign(authorizeUrl.toString());
+  }, [loadingAuth, user]);
 
   React.useEffect(() => {
     if (!user) {
@@ -8839,7 +8851,7 @@ export default function HomePage() {
             </div>
           </WorkspaceSection>
 
-          <WorkspaceSection title="Servidor MCP para agentes de IA" description="Conecte clientes MCP ao ChatFlow usando as permissões de um token de acesso.">
+          <WorkspaceSection title="Servidor MCP para agentes de IA" description="Conecte clientes MCP ao ChatFlow com OAuth e escolha as permissões de cada conexão.">
             <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
               <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">Endpoint Streamable HTTP</div>
@@ -8854,7 +8866,7 @@ export default function HomePage() {
                   </button>
                 </div>
                 <p className="mt-3 text-sm leading-6 text-slate-600">
-                  Configure no cliente MCP o cabeçalho <span className="font-mono text-xs">Authorization: Bearer SEU_TOKEN</span>. O endpoint usa os limites de leitura, resposta, mesclagem, filas, agentes e instâncias definidos abaixo.
+                  No ChatGPT, cadastre este endereço como conector MCP e selecione OAuth. Você entrará no ChatFlow e escolherá o que liberar. Também é possível continuar usando um token Bearer em outros clientes.
                 </p>
               </div>
               <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
@@ -8870,7 +8882,7 @@ export default function HomePage() {
           </WorkspaceSection>
 
           {canManageApiTokens ? (
-            <WorkspaceSection title="Tokens de acesso" description="Crie um token por integração. O valor completo só aparece no momento da criação.">
+            <WorkspaceSection title="Conexões e tokens" description="Gerencie conexões OAuth e tokens de integração. As permissões podem ser ajustadas ou revogadas a qualquer momento.">
               <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
                 <div className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
                   <label className="block text-sm font-medium text-slate-600">
@@ -8977,15 +8989,20 @@ export default function HomePage() {
                           <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0">
                               <div className="text-sm font-semibold text-slate-900">{token.name}</div>
-                              <div className="mt-1 font-mono text-xs text-slate-500">{token.tokenPrefix}...</div>
-                              <div className="mt-2 text-xs text-slate-500">
-                                Criado em {formatDateTime(token.createdAt)}{token.lastUsedAt ? ` • Último uso ${formatDateTime(token.lastUsedAt)}` : " • Ainda não utilizado"}
+                              <div className="mt-1 text-xs font-medium text-slate-500">
+                                {token.authType === "oauth" ? `Conectado por OAuth${token.oauthClientName ? ` · ${token.oauthClientName}` : ""}` : "Token Bearer"}
+                                {token.isActive ? " · Ativo" : " · Revogado"}
                               </div>
+                              {token.authType === "api_key" ? <div className="mt-1 font-mono text-xs text-slate-500">{token.tokenPrefix}...</div> : null}
+                              <div className="mt-2 text-xs text-slate-500">
+                                Criado em {formatDateTime(token.createdAt)}{token.lastUsedAt ? ` • Último uso ${formatDateTime(token.lastUsedAt)}` : " • Ainda não utilizado"}{token.authType === "oauth" && token.expiresAt ? ` • Token atual vence ${formatDateTime(token.expiresAt)}` : ""}
+                              </div>
+                              {token.authType === "oauth" && token.createdBy ? <div className="mt-1 text-xs text-slate-500">Autorizado por {token.createdBy.name}</div> : null}
                               <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
                                 Permissão
                                 <select
                                   value={token.accessMode}
-                                  disabled={apiTokenUpdatingId === token.id}
+                                  disabled={apiTokenUpdatingId === token.id || !token.isActive}
                                   onChange={(event) => void handleUpdateApiToken(token.id, { accessMode: event.target.value as ApiAccessTokenItem["accessMode"] })}
                                   className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none transition focus:border-slate-300 disabled:cursor-not-allowed disabled:bg-slate-100"
                                 >
@@ -8998,7 +9015,7 @@ export default function HomePage() {
                                 <input
                                   type="checkbox"
                                   checked={token.canMergeTickets}
-                                  disabled={apiTokenUpdatingId === token.id}
+                                  disabled={apiTokenUpdatingId === token.id || !token.isActive}
                                   onChange={(event) => void handleUpdateApiToken(token.id, { canMergeTickets: event.target.checked })}
                                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1A1C32] focus:ring-[#1A1C32] disabled:cursor-not-allowed"
                                 />
@@ -9014,32 +9031,44 @@ export default function HomePage() {
                                   title="Filas"
                                   options={apiTokenScopeOptions.queues}
                                   selectedIds={token.allowedQueueIds}
-                                  disabled={apiTokenUpdatingId === token.id}
+                                  disabled={apiTokenUpdatingId === token.id || !token.isActive}
                                   onChange={(allowedQueueIds) => void handleUpdateApiToken(token.id, { allowedQueueIds })}
                                 />
                                 <ApiTokenScopeSelector
                                   title="Agentes"
                                   options={apiTokenScopeOptions.agents}
                                   selectedIds={token.allowedAgentIds}
-                                  disabled={apiTokenUpdatingId === token.id}
+                                  disabled={apiTokenUpdatingId === token.id || !token.isActive}
                                   onChange={(allowedAgentIds) => void handleUpdateApiToken(token.id, { allowedAgentIds })}
                                 />
                                 <ApiTokenScopeSelector
                                   title="Instâncias"
                                   options={apiTokenScopeOptions.instances}
                                   selectedIds={token.allowedInstanceIds}
-                                  disabled={apiTokenUpdatingId === token.id}
+                                  disabled={apiTokenUpdatingId === token.id || !token.isActive}
                                   onChange={(allowedInstanceIds) => void handleUpdateApiToken(token.id, { allowedInstanceIds })}
                                 />
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteApiToken(token.id)}
-                              className="inline-flex h-10 items-center justify-center rounded-2xl border border-rose-200 px-4 text-sm font-semibold text-rose-600 transition hover:border-rose-300 hover:text-rose-700"
-                            >
-                              Excluir
-                            </button>
+                            <div className="flex shrink-0 flex-col gap-2">
+                              {token.authType === "oauth" && token.isActive ? (
+                                <button
+                                  type="button"
+                                  disabled={apiTokenUpdatingId === token.id}
+                                  onClick={() => void handleUpdateApiToken(token.id, { isActive: false })}
+                                  className="inline-flex h-10 items-center justify-center rounded-2xl border border-amber-200 px-4 text-sm font-semibold text-amber-700 transition hover:border-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  Revogar acesso
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteApiToken(token.id)}
+                                className="inline-flex h-10 items-center justify-center rounded-2xl border border-rose-200 px-4 text-sm font-semibold text-rose-600 transition hover:border-rose-300 hover:text-rose-700"
+                              >
+                                Excluir
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))

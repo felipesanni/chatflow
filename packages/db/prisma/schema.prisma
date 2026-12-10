@@ -135,6 +135,12 @@ model ApiAccessToken {
   name            String
   tokenHash       String   @unique @map("token_hash")
   tokenPrefix     String   @map("token_prefix")
+  authType        String   @default("api_key") @map("auth_type")
+  oauthClientId   String?  @map("oauth_client_id")
+  oauthClientName String?  @map("oauth_client_name")
+  expiresAt       DateTime? @map("expires_at")
+  refreshTokenHash String? @unique @map("refresh_token_hash")
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
   accessMode      String   @default("read") @map("access_mode")
   canMergeTickets Boolean  @default(false) @map("can_merge_tickets")
   allowedQueueIds String[] @default([]) @map("allowed_queue_ids")
@@ -148,6 +154,39 @@ model ApiAccessToken {
   createdByUser   User?    @relation("api_access_token_created_by", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@map("api_access_tokens")
+}
+
+model McpOAuthClient {
+  clientId    String   @id @map("client_id")
+  clientName  String   @map("client_name")
+  redirectUris Json   @map("redirect_uris")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("mcp_oauth_clients")
+}
+
+model McpOAuthAuthorizationCode {
+  id                    String    @id @db.Uuid
+  codeHash              String    @unique @map("code_hash")
+  clientId              String    @map("client_id")
+  userId                String    @map("user_id") @db.Uuid
+  redirectUri           String    @map("redirect_uri")
+  codeChallenge         String    @map("code_challenge")
+  codeChallengeMethod   String    @map("code_challenge_method")
+  resource              String
+  scope                 String
+  accessMode            String    @default("read") @map("access_mode")
+  canMergeTickets       Boolean   @default(false) @map("can_merge_tickets")
+  allowedQueueIds       String[]  @default([]) @map("allowed_queue_ids")
+  allowedAgentIds       String[]  @default([]) @map("allowed_agent_ids")
+  allowedInstanceIds    String[]  @default([]) @map("allowed_instance_ids")
+  expiresAt             DateTime  @map("expires_at")
+  consumedAt            DateTime? @map("consumed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  @@index([clientId, expiresAt])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("mcp_oauth_authorization_codes")
 }
 
 model BrowserPushSubscription {

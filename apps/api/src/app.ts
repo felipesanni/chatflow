@@ -29,6 +29,7 @@ import { whatsappAttributionRoutes } from './modules/whatsapp/attribution-routes
 import { apiAccessRoutes } from './modules/api-access/routes.js';
 import { externalRoutes } from './modules/external/routes.js';
 import { mcpRoutes } from './modules/mcp/routes.js';
+import { mcpOAuthRoutes, mcpOAuthMetadataRoutes } from './modules/mcp/oauth-routes.js';
 import { browserNotificationRoutes } from './modules/browser-notifications/routes.js';
 import { automationRoutes } from './modules/automations/routes.js';
 import { crmSyncRoutes } from './modules/crm-sync/routes.js';
@@ -48,6 +49,14 @@ export async function buildApp() {
   await app.register(sensible);
   await app.register(cookie, {
     secret: env.SESSION_SECRET,
+  });
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_request, body, done) => {
+    const parsed: Record<string, string | string[]> = {};
+    for (const [key, value] of new URLSearchParams(typeof body === 'string' ? body : body.toString('utf8'))) {
+      const current = parsed[key];
+      parsed[key] = current === undefined ? value : Array.isArray(current) ? [...current, value] : [current, value];
+    }
+    done(null, parsed);
   });
   await app.register(cors, {
     origin: [env.WEB_APP_URL],
@@ -93,6 +102,8 @@ export async function buildApp() {
   await app.register(apiAccessRoutes, { prefix: '/api' });
   await app.register(externalRoutes, { prefix: '/api' });
   await app.register(mcpRoutes, { prefix: '/api' });
+  await app.register(mcpOAuthRoutes, { prefix: '/api' });
+  await app.register(mcpOAuthMetadataRoutes);
   await app.register(browserNotificationRoutes, { prefix: '/api' });
   await app.register(automationRoutes, { prefix: '/api' });
   await app.register(crmSyncRoutes, { prefix: '/api' });

@@ -173,6 +173,12 @@ const operationalStatements = [
       name TEXT NOT NULL,
       token_hash TEXT NOT NULL UNIQUE,
       token_prefix TEXT NOT NULL,
+      auth_type TEXT NOT NULL DEFAULT 'api_key',
+      oauth_client_id TEXT,
+      oauth_client_name TEXT,
+      expires_at TIMESTAMPTZ,
+      refresh_token_hash TEXT UNIQUE,
+      refresh_token_expires_at TIMESTAMPTZ,
       access_mode TEXT NOT NULL DEFAULT 'read',
       can_merge_tickets BOOLEAN NOT NULL DEFAULT FALSE,
       allowed_queue_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
@@ -188,6 +194,30 @@ const operationalStatements = [
   `
     ALTER TABLE api_access_tokens
       ADD COLUMN IF NOT EXISTS access_mode TEXT NOT NULL DEFAULT 'read';
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS auth_type TEXT NOT NULL DEFAULT 'api_key';
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS oauth_client_id TEXT;
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS oauth_client_name TEXT;
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS refresh_token_hash TEXT;
+  `,
+  `
+    ALTER TABLE api_access_tokens
+      ADD COLUMN IF NOT EXISTS refresh_token_expires_at TIMESTAMPTZ;
   `,
   `
     ALTER TABLE api_access_tokens
@@ -239,6 +269,53 @@ const operationalStatements = [
   `
     CREATE UNIQUE INDEX IF NOT EXISTS api_access_tokens_token_hash_key
       ON api_access_tokens(token_hash);
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS api_access_tokens_refresh_token_hash_key
+      ON api_access_tokens(refresh_token_hash)
+      WHERE refresh_token_hash IS NOT NULL;
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS api_access_tokens_oauth_client_id_idx
+      ON api_access_tokens(oauth_client_id)
+      WHERE oauth_client_id IS NOT NULL;
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+      client_id TEXT PRIMARY KEY,
+      client_name TEXT NOT NULL,
+      redirect_uris JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS mcp_oauth_authorization_codes (
+      id UUID PRIMARY KEY,
+      code_hash TEXT NOT NULL UNIQUE,
+      client_id TEXT NOT NULL,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      redirect_uri TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      code_challenge_method TEXT NOT NULL,
+      resource TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      access_mode TEXT NOT NULL DEFAULT 'read',
+      can_merge_tickets BOOLEAN NOT NULL DEFAULT FALSE,
+      allowed_queue_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+      allowed_agent_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+      allowed_instance_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+      expires_at TIMESTAMPTZ NOT NULL,
+      consumed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS mcp_oauth_authorization_codes_client_expires_idx
+      ON mcp_oauth_authorization_codes(client_id, expires_at);
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS mcp_oauth_authorization_codes_user_created_idx
+      ON mcp_oauth_authorization_codes(user_id, created_at DESC);
   `,
   `
     CREATE TABLE IF NOT EXISTS agents (

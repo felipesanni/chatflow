@@ -29,6 +29,7 @@ Para uma configuracao inicial, o EasyPanel importa o arquivo [`.env.example`](.e
 - `DATABASE_URL`: use o host interno `postgres`, a porta `5432` e o banco `chatflow`.
 - `SESSION_SECRET`: gere um segredo aleatorio forte e mantenha o mesmo valor entre deploys; ele protege sessoes e dados cifrados.
 - `WEB_APP_URL`: dominio publico do frontend.
+- `API_PUBLIC_URL`: dominio publico da API, sem `/api`; usado pela descoberta e pelos enderecos OAuth do MCP.
 - `NEXT_PUBLIC_SOCKET_URL`: dominio publico da API, sem `/api`. Este valor e incorporado no build do frontend, entao altere-o antes do deploy e reconstrua o servico `web`.
 - `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`: credenciais iniciais do primeiro administrador.
 
@@ -51,6 +52,7 @@ Para iniciar um deploy pelo GitHub, copie a URL secreta de `Deployments > Deploy
 - `REDIS_URL` (obrigatoria para filas e mensagens agendadas; no Compose usa `redis://redis:6379`)
 - `SESSION_SECRET`
 - `WEB_APP_URL`
+- `API_PUBLIC_URL` (dominio publico da API para a conexao MCP via OAuth)
 - `API_PORT`
 - `ADMIN_BOOTSTRAP_EMAIL`
 - `ADMIN_BOOTSTRAP_PASSWORD`

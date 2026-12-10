@@ -3,6 +3,9 @@ import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 import { requireApiAccessToken } from '../../lib/api-token-auth.js';
+import { loadEnv } from '../../config/env.js';
+import { resolveMcpOAuthUrls } from '../../lib/mcp-oauth.js';
+import type { PermissionKey } from '../../lib/permissions.js';
 
 function jsonToolResult(statusCode: number, body: unknown) {
   return {
@@ -13,7 +16,11 @@ function jsonToolResult(statusCode: number, body: unknown) {
 
 export const mcpRoutes: FastifyPluginAsync = async (app) => {
   app.post('/mcp', async (request, reply) => {
-    const accessToken = await requireApiAccessToken(app, request, reply);
+    const oauthUrls = resolveMcpOAuthUrls(loadEnv());
+    const accessToken = await requireApiAccessToken(app, request, reply, 'read', {
+      resourceMetadataUrl: oauthUrls.resourceMetadataUrl,
+      scope: 'mcp:read',
+    });
     if (!accessToken) return;
 
     const authorization = request.headers.authorization;
@@ -40,7 +47,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
 
     const server = new McpServer({ name: 'chatflow', version: '1.0.0' });
     const listArgs = { search: z.string().optional(), limit: z.number().int().min(1).max(200).optional() };
+    const canUsePermission = (permission: PermissionKey) => !accessToken.oauthUserPermissions || accessToken.oauthUserPermissions[permission];
 
+    if (canUsePermission('tickets.view')) {
     server.registerTool('list_tickets', {
       title: 'Listar tickets',
       description: 'Lista tickets acessíveis ao token, com filtros de status, contato, fila, agente e instância.',
@@ -93,7 +102,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       if (ticketId) params.set('ticketId', ticketId);
       return callExternal('GET', `messages?${params.toString()}`);
     });
+    }
 
+    if (canUsePermission('contacts.view')) {
     server.registerTool('list_customers', {
       title: 'Listar contatos',
       description: 'Lista contatos que aparecem em tickets dentro do escopo deste token.',
@@ -104,7 +115,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       for (const [key, value] of Object.entries(args)) if (value !== undefined) params.set(key, String(value));
       return callExternal('GET', `customers?${params.toString()}`);
     });
+    }
 
+    if (canUsePermission('team.view')) {
     server.registerTool('list_agents', {
       title: 'Listar agentes',
       description: 'Lista os agentes liberados para este token.',
@@ -126,7 +139,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       for (const [key, value] of Object.entries(args)) if (value !== undefined) params.set(key, String(value));
       return callExternal('GET', `queues?${params.toString()}`);
     });
+    }
 
+    if (canUsePermission('channels.view')) {
     server.registerTool('list_instances', {
       title: 'Listar instâncias WhatsApp',
       description: 'Lista as instâncias WhatsApp liberadas para este token.',
@@ -137,15 +152,18 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       for (const [key, value] of Object.entries(args)) if (value !== undefined) params.set(key, String(value));
       return callExternal('GET', `instances?${params.toString()}`);
     });
+    }
 
-    if (accessToken.accessMode === 'read_write') {
+    if (accessToken.accessMode === 'read_write' && canUsePermission('tickets.reply')) {
       server.registerTool('reply_to_ticket', {
         title: 'Responder ticket',
         description: 'Envia uma mensagem para um ticket acessível pelo token.',
         inputSchema: { ticketId: z.string().uuid(), body: z.string().min(1), replyToMessageId: z.string().uuid().optional() },
         annotations: { readOnlyHint: false, destructiveHint: false },
       }, async ({ ticketId, body, replyToMessageId }) => callExternal('POST', `tickets/${ticketId}/messages`, { body, replyToMessageId }));
+    }
 
+    if (accessToken.accessMode === 'read_write' && canUsePermission('tickets.reply')) {
       server.registerTool('send_message', {
         title: 'Iniciar conversa',
         description: 'Inicia ou continua uma conversa pelo WhatsApp. A identidade de envio vem do responsável cadastrado no token.',
@@ -158,7 +176,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         },
         annotations: { readOnlyHint: false, destructiveHint: false },
       }, async (args) => callExternal('POST', 'messages/send', args));
+    }
 
+    if (accessToken.accessMode === 'read_write' && canUsePermission('tickets.transfer')) {
       server.registerTool('transfer_ticket', {
         title: 'Transferir ticket',
         description: 'Transfere um ticket acessível pelo token para uma fila, um agente ou ambos, dentro dos limites deste token.',
@@ -177,7 +197,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       });
     }
 
-    if (accessToken.canMergeTickets) {
+    if (accessToken.canMergeTickets && canUsePermission('tickets.merge')) {
       server.registerTool('merge_tickets', {
         title: 'Mesclar tickets',
         description: 'Mescla tickets individuais arquivados do mesmo contato e instância em um ticket principal.',

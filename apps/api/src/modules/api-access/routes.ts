@@ -15,12 +15,13 @@ const createApiAccessTokenBodySchema = z.object({
 
 const updateApiAccessTokenBodySchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
+  isActive: z.literal(false).optional(),
   accessMode: z.enum(['read', 'read_write']).optional(),
   canMergeTickets: z.boolean().optional(),
   allowedQueueIds: z.array(z.string().uuid()).optional(),
   allowedAgentIds: z.array(z.string().uuid()).optional(),
   allowedInstanceIds: z.array(z.string().uuid()).optional(),
-}).refine((value) => value.name !== undefined || value.accessMode !== undefined || value.canMergeTickets !== undefined
+}).refine((value) => value.name !== undefined || value.isActive !== undefined || value.accessMode !== undefined || value.canMergeTickets !== undefined
   || value.allowedQueueIds !== undefined || value.allowedAgentIds !== undefined || value.allowedInstanceIds !== undefined, {
   message: 'Informe ao menos uma propriedade para atualizar o token.',
 });
@@ -33,6 +34,9 @@ function serializeApiAccessToken(item: {
   id: string;
   name: string;
   tokenPrefix: string;
+  authType: string;
+  oauthClientName: string | null;
+  expiresAt: Date | null;
   accessMode: string;
   canMergeTickets: boolean;
   allowedQueueIds: string[];
@@ -47,6 +51,9 @@ function serializeApiAccessToken(item: {
     id: item.id,
     name: item.name,
     tokenPrefix: item.tokenPrefix,
+    authType: item.authType === 'oauth' ? 'oauth' : 'api_key',
+    oauthClientName: item.oauthClientName,
+    expiresAt: item.expiresAt,
     accessMode: item.accessMode === 'read_write' ? 'read_write' : 'read',
     canMergeTickets: item.canMergeTickets,
     allowedQueueIds: item.allowedQueueIds,
@@ -165,6 +172,12 @@ export const apiAccessRoutes: FastifyPluginAsync = async (app) => {
       where: { id: params.tokenId },
       data: {
         ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.isActive === false ? {
+          isActive: false,
+          expiresAt: new Date(0),
+          refreshTokenHash: null,
+          refreshTokenExpiresAt: new Date(0),
+        } : {}),
         ...(body.accessMode !== undefined ? { accessMode: body.accessMode } : {}),
         ...(body.canMergeTickets !== undefined ? { canMergeTickets: body.canMergeTickets } : {}),
         ...(body.allowedQueueIds !== undefined ? { allowedQueueIds: body.allowedQueueIds } : {}),
