@@ -21,6 +21,7 @@ import {
   buildTicketChatIdentity,
   getSameDayClosedTicketWindow,
   normalizeTicketIdentityPhone,
+  selectUniqueTicketToAutoReopen,
   withScopedAdvisoryLock,
   withTicketIdentityLock,
 } from './ticket-identity.js';
@@ -1239,7 +1240,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
       || !isOpaqueDirectChatJid(resolvedExternalChatId);
 
     const autoMergedTicketIds: string[] = [];
-    const ticket = preMatchedOutboundMessage
+    let ticket = preMatchedOutboundMessage
       ? await app.prisma.ticket.update({
           where: { id: preMatchedOutboundMessage.ticket.id },
           data: {
@@ -1312,24 +1313,12 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
                   { updatedAt: 'desc' },
                   { id: 'desc' },
                 ],
+                take: 2,
               });
-              const [closedTicketToReopen, ...sameDayDuplicateTickets] = recentClosedTickets;
+              const closedTicketToReopen = selectUniqueTicketToAutoReopen(recentClosedTickets);
 
               if (closedTicketToReopen) {
-                const mergeResult = await mergeClosedTicketRecords(
-                  tx,
-                  closedTicketToReopen,
-                  sameDayDuplicateTickets,
-                  {
-                    actorUserId: null,
-                    auditMetadata: {
-                      source: 'automatic_same_day_reopen',
-                      automatic: true,
-                    },
-                  },
-                );
-                autoMergedTicketIds.push(...mergeResult.mergedTicketIds);
-                const closedTicket = mergeResult.primaryTicket;
+                const closedTicket = closedTicketToReopen;
                 const reopenedTicket = await tx.ticket.update({
                   where: { id: closedTicket.id },
                   data: {
@@ -1416,6 +1405,68 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
             },
           });
         });
+
+    if (
+      !parsed.fromMe
+      && !parsed.isGroup
+      && !isOpaqueDirectChatJid(resolvedExternalChatId)
+      && preliminaryAliasCandidates.length > 0
+    ) {
+      const inboundMessageAt = parsed.messageTimestamp ?? new Date();
+      const closedTicketWindow = getSameDayClosedTicketWindow(inboundMessageAt);
+      const activeTicketId = ticket.id;
+      const sameDayMerge = await withTicketIdentityLock(app.prisma, {
+        whatsappInstanceId: instance.id,
+        canonicalChatId: chatIdentity.canonicalChatId ?? resolvedExternalChatId,
+      }, async (tx) => {
+        const activePrimary = await tx.ticket.findFirst({
+          where: {
+            id: activeTicketId,
+            whatsappInstanceId: instance.id,
+            isGroup: false,
+            status: { in: ['open', 'pending'] },
+          },
+        });
+        if (!activePrimary) {
+          return null;
+        }
+
+        const matchingAliases = await tx.ticketChatAlias.findMany({
+          where: {
+            whatsappInstanceId: instance.id,
+            alias: { in: preliminaryAliasCandidates },
+          },
+          select: { ticketId: true },
+        });
+        const sameDayClosedTickets = await tx.ticket.findMany({
+          where: buildRecentClosedTicketIdentityWhere(instance.id, chatIdentity, {
+            ...closedTicketWindow,
+            aliasTicketIds: matchingAliases.map((item) => item.ticketId),
+          }),
+          orderBy: [
+            { closedAt: 'desc' },
+            { updatedAt: 'desc' },
+            { id: 'desc' },
+          ],
+        });
+        if (sameDayClosedTickets.length === 0) {
+          return null;
+        }
+
+        return mergeClosedTicketRecords(tx, activePrimary, sameDayClosedTickets, {
+          actorUserId: null,
+          auditMetadata: {
+            source: 'automatic_same_day_merge',
+            automatic: true,
+          },
+        });
+      });
+
+      if (sameDayMerge) {
+        autoMergedTicketIds.push(...sameDayMerge.mergedTicketIds);
+        ticket = sameDayMerge.primaryTicket;
+      }
+    }
 
     await app.prisma.$transaction(async (tx) => {
       await persistTicketAliases(tx, {
