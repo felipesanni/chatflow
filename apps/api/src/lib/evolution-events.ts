@@ -13,6 +13,7 @@ import {
   attachWhatsAppAttributionToTicket,
   extractWhatsAppAttributionMarker,
 } from './whatsapp-attribution.js';
+import { mergeClosedTicketRecords } from './ticket-merging.js';
 import {
   buildActiveTicketIdentityWhere,
   buildRecentClosedTicketIdentityWhere,
@@ -20,7 +21,6 @@ import {
   buildTicketChatIdentity,
   getSameDayClosedTicketWindow,
   normalizeTicketIdentityPhone,
-  selectUniqueTicketToAutoReopen,
   withScopedAdvisoryLock,
   withTicketIdentityLock,
 } from './ticket-identity.js';
@@ -1238,6 +1238,7 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
       || Boolean(chatIdentity.contactId)
       || !isOpaqueDirectChatJid(resolvedExternalChatId);
 
+    const autoMergedTicketIds: string[] = [];
     const ticket = preMatchedOutboundMessage
       ? await app.prisma.ticket.update({
           where: { id: preMatchedOutboundMessage.ticket.id },
@@ -1306,13 +1307,29 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
                   ...closedTicketWindow,
                   aliasTicketIds: matchingAliases.map((item) => item.ticketId),
                 }),
-                orderBy: { closedAt: 'desc' },
-                take: 2,
+                orderBy: [
+                  { closedAt: 'desc' },
+                  { updatedAt: 'desc' },
+                  { id: 'desc' },
+                ],
               });
-              const closedTicketToReopen = selectUniqueTicketToAutoReopen(recentClosedTickets);
+              const [closedTicketToReopen, ...sameDayDuplicateTickets] = recentClosedTickets;
 
               if (closedTicketToReopen) {
-                const closedTicket = closedTicketToReopen;
+                const mergeResult = await mergeClosedTicketRecords(
+                  tx,
+                  closedTicketToReopen,
+                  sameDayDuplicateTickets,
+                  {
+                    actorUserId: null,
+                    auditMetadata: {
+                      source: 'automatic_same_day_reopen',
+                      automatic: true,
+                    },
+                  },
+                );
+                autoMergedTicketIds.push(...mergeResult.mergedTicketIds);
+                const closedTicket = mergeResult.primaryTicket;
                 const reopenedTicket = await tx.ticket.update({
                   where: { id: closedTicket.id },
                   data: {
@@ -1507,6 +1524,12 @@ export async function processEvolutionEvent(app: FastifyInstance, params: Proces
           }, 'Falha ao processar automacao para mensagem recebida.');
         });
       }
+    }
+
+    if (autoMergedTicketIds.length > 0) {
+      app.io.emit('ticket.updated', {
+        bulkDeletedTicketIds: autoMergedTicketIds,
+      });
     }
 
     app.io.emit('ticket.updated', {
