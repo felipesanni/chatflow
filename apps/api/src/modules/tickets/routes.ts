@@ -25,6 +25,7 @@ import {
   phoneNumberLookupCandidates,
   resolveCustomerByPhone,
 } from '../../lib/customer-phone-identity.js';
+import { mergeClosedTicketRecords } from '../../lib/ticket-merging.js';
 
 const booleanQueryParam = z.preprocess((value) => {
   if (value === undefined || value === null || value === '') {
@@ -146,14 +147,6 @@ const ticketCustomerSelect = {
 } as const;
 
 class TicketMergeConflictError extends Error {}
-
-function calculateClosedTicketServiceMinutes(ticket: { createdAt: Date; closedAt: Date | null }) {
-  if (!ticket.closedAt) {
-    return 0;
-  }
-
-  return Math.max(0, Math.round((ticket.closedAt.getTime() - ticket.createdAt.getTime()) / 60_000));
-}
 
 function buildDuplicateDetectionKey(ticket: {
   whatsappInstanceId: string;
@@ -2205,186 +2198,23 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
           throw new TicketMergeConflictError('Um dos tickets mudou de estado. Atualize a tela e tente novamente.');
         }
 
-        const duplicateIds = currentDuplicates.map((ticket) => ticket.id);
-        const duplicateMessageCount = await tx.ticketMessage.count({
-          where: {
-            ticketId: { in: duplicateIds },
-          },
+        const mergedRecords = await mergeClosedTicketRecords(tx, currentPrimary, currentDuplicates, {
+          actorUserId,
+          auditMetadata: externalContext
+            ? {
+                source: 'external_api',
+                tokenId: externalContext.tokenId,
+                tokenName: externalContext.tokenName,
+              }
+            : undefined,
         });
-        const movedMessages = await tx.ticketMessage.updateMany({
-          where: {
-            ticketId: { in: duplicateIds },
-          },
-          data: {
-            ticketId: currentPrimary.id,
-          },
-        });
-        const mergedServiceMinutes = currentDuplicates.reduce(
-          (total, ticket) => total + calculateClosedTicketServiceMinutes(ticket),
-          0,
-        );
-
-        await tx.ticketEvent.updateMany({
-          where: {
-            ticketId: { in: duplicateIds },
-          },
-          data: {
-            ticketId: currentPrimary.id,
-          },
-        });
-
-        await tx.ticketAssignment.updateMany({
-          where: {
-            ticketId: { in: duplicateIds },
-          },
-          data: {
-            ticketId: currentPrimary.id,
-          },
-        });
-
-        await tx.scheduledMessage.updateMany({
-          where: {
-            ticketId: { in: duplicateIds },
-          },
-          data: {
-            ticketId: currentPrimary.id,
-          },
-        });
-
-        const primaryAliases = await tx.ticketChatAlias.findMany({
-          where: { ticketId: currentPrimary.id },
-          select: {
-            id: true,
-            whatsappInstanceId: true,
-            alias: true,
-          },
-        });
-        const duplicateAliases = await tx.ticketChatAlias.findMany({
-          where: { ticketId: { in: duplicateIds } },
-          select: {
-            id: true,
-            whatsappInstanceId: true,
-            alias: true,
-          },
-        });
-        const knownAliasKeys = new Set(primaryAliases.map((alias) => `${alias.whatsappInstanceId}:${alias.alias}`));
-
-        for (const alias of duplicateAliases) {
-          const aliasKey = `${alias.whatsappInstanceId}:${alias.alias}`;
-          if (knownAliasKeys.has(aliasKey)) {
-            await tx.ticketChatAlias.delete({ where: { id: alias.id } });
-            continue;
-          }
-
-          await tx.ticketChatAlias.update({
-            where: { id: alias.id },
-            data: {
-              ticketId: currentPrimary.id,
-              lastSeenAt: new Date(),
-            },
-          });
-          knownAliasKeys.add(aliasKey);
-        }
-
-        const primaryDedupes = await tx.automationExecutionDedupe.findMany({
-          where: { ticketId: currentPrimary.id },
-          select: {
-            id: true,
-            automationId: true,
-            dedupeKey: true,
-          },
-        });
-        const duplicateDedupes = await tx.automationExecutionDedupe.findMany({
-          where: { ticketId: { in: duplicateIds } },
-          select: {
-            id: true,
-            automationId: true,
-            dedupeKey: true,
-          },
-        });
-        const knownDedupeKeys = new Set(primaryDedupes.map((dedupe) => `${dedupe.automationId}:${dedupe.dedupeKey}`));
-        let discardedAutomationDedupeCount = 0;
-
-        for (const dedupe of duplicateDedupes) {
-          const dedupeKey = `${dedupe.automationId}:${dedupe.dedupeKey}`;
-          if (knownDedupeKeys.has(dedupeKey)) {
-            await tx.automationExecutionDedupe.delete({ where: { id: dedupe.id } });
-            discardedAutomationDedupeCount += 1;
-            continue;
-          }
-
-          await tx.automationExecutionDedupe.update({
-            where: { id: dedupe.id },
-            data: { ticketId: currentPrimary.id },
-          });
-          knownDedupeKeys.add(dedupeKey);
-        }
-
-        const mergeTimestamp = new Date();
-        const latestPreviewOwner = [currentPrimary, ...currentDuplicates]
-          .sort((a, b) => {
-            const messageTimeDifference = new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
-            return messageTimeDifference || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-          })[0];
-
-        const updatedPrimary = await tx.ticket.update({
-          where: { id: currentPrimary.id },
-          data: {
-            customerId: currentPrimary.customerId ?? currentDuplicates.find((ticket) => ticket.customerId)?.customerId ?? null,
-            externalContactId: currentPrimary.externalContactId ?? currentDuplicates.find((ticket) => ticket.externalContactId)?.externalContactId ?? null,
-            customerNameSnapshot: currentPrimary.customerNameSnapshot || currentDuplicates.find((ticket) => ticket.customerNameSnapshot)?.customerNameSnapshot || currentPrimary.externalChatId,
-            customerAvatarUrl: currentPrimary.customerAvatarUrl ?? currentDuplicates.find((ticket) => ticket.customerAvatarUrl)?.customerAvatarUrl ?? null,
-            currentAgentId: currentPrimary.currentAgentId ?? currentDuplicates.find((ticket) => ticket.currentAgentId)?.currentAgentId ?? null,
-            currentQueueId: currentPrimary.currentQueueId ?? currentDuplicates.find((ticket) => ticket.currentQueueId)?.currentQueueId ?? null,
-            status: currentPrimary.status,
-            unreadCount: currentPrimary.unreadCount + currentDuplicates.reduce((sum, ticket) => sum + ticket.unreadCount, 0),
-            lastMessagePreview: latestPreviewOwner.lastMessagePreview ?? currentPrimary.lastMessagePreview,
-            lastMessageAt: latestPreviewOwner.lastMessageAt,
-            closedReason: currentPrimary.status === 'closed' ? currentPrimary.closedReason : null,
-            closedAt: currentPrimary.status === 'closed' ? currentPrimary.closedAt : null,
-            updatedAt: mergeTimestamp,
-          },
-        });
-
-        await tx.ticketEvent.create({
-          data: {
-            id: randomUUID(),
-            ticketId: updatedPrimary.id,
-            eventType: 'assigned',
-            actorUserId,
-            metadata: {
-              action: 'merged_tickets',
-              primaryTicketId: updatedPrimary.id,
-              mergedTicketIds: duplicateIds,
-              preservedMessageCount: movedMessages.count,
-              discardedAutomationDedupeCount,
-              mergedServiceMinutes,
-              serviceTimePolicy: 'sum_closed_segments_without_gap',
-              ...(externalContext
-                ? {
-                    source: 'external_api',
-                    tokenId: externalContext.tokenId,
-                    tokenName: externalContext.tokenName,
-                  }
-                : {}),
-            },
-          },
-        });
-
-        await tx.ticket.deleteMany({
-          where: {
-            id: { in: duplicateIds },
-          },
-        });
-
         return {
-          primaryTicketId: updatedPrimary.id,
-          mergedTicketIds: duplicateIds,
-          movedMessageCount: movedMessages.count,
-          preservedMessageCount: duplicateMessageCount,
-          discardedAutomationDedupeCount,
-        };
-      });
+          primaryTicketId: mergedRecords.primaryTicketId,
+          mergedTicketIds: mergedRecords.mergedTicketIds,
+          movedMessageCount: mergedRecords.movedMessageCount,
+          preservedMessageCount: mergedRecords.preservedMessageCount,
+          discardedAutomationDedupeCount: mergedRecords.discardedAutomationDedupeCount,
+        };      });
     } catch (error) {
       if (error instanceof TicketMergeConflictError) {
         return reply.conflict(error.message);
