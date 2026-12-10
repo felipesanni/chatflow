@@ -3,7 +3,7 @@
 import * as React from "react";
 import { io, type Socket } from "socket.io-client";
 import { PhotoProvider, PhotoView } from "react-photo-view";
-import { CompaniesWorkspace, type CompanySummary } from "../components/companies-workspace";
+import { CompaniesWorkspace, CompanyCreateDialog, type CompanyContactOption, type CompanySummary } from "../components/companies-workspace";
 import {
   Archive,
   ArrowRightLeft,
@@ -2565,6 +2565,7 @@ export default function HomePage() {
   const [editingQuickReplyId, setEditingQuickReplyId] = React.useState<string | null>(null);
   const [editingAutomationId, setEditingAutomationId] = React.useState<string | null>(null);
   const [editingCustomerId, setEditingCustomerId] = React.useState<string | null>(null);
+  const [customerCompanyCreateOpen, setCustomerCompanyCreateOpen] = React.useState(false);
   const [managementModal, setManagementModal] = React.useState<null | "instance" | "agent" | "queue" | "conversation" | "quickReply" | "customer" | "automation">(null);
   const [managementModalTab, setManagementModalTab] = React.useState<"general" | "permissions" | "access">("general");
   const [automationView, setAutomationView] = React.useState<"rules" | "executions">("rules");
@@ -6911,6 +6912,7 @@ export default function HomePage() {
   function resetCustomerForm() {
     customerCompanyLoadRequestRef.current += 1;
     setEditingCustomerId(null);
+    setCustomerCompanyCreateOpen(false);
     setCustomerCompanyLinks([]);
     setInitialCustomerCompanyIds([]);
     setCustomerCompanyLinksLoading(false);
@@ -7195,6 +7197,7 @@ export default function HomePage() {
 
   function closeManagementModal() {
     setManagementModal(null);
+    setCustomerCompanyCreateOpen(false);
     setManagementModalTab("general");
     setEditingInstanceId(null);
     setEditingAgentId(null);
@@ -7652,6 +7655,25 @@ export default function HomePage() {
       setPanelMessage(error instanceof Error ? error.message : "Falha ao salvar automação.");
     } finally {
       setAutomationLoading(false);
+    }
+  }
+
+  function handleCompanyCreatedForContact(company: CompanyContactOption) {
+    setCustomerCompanyOptions((current) => [
+      ...current.filter((item) => item.id !== company.id),
+      company,
+    ]);
+    setCustomerCompanyLinks((current) => current.some((link) => link.id === company.id)
+      ? current
+      : [...current, {
+          id: company.id,
+          name: company.name,
+          tradeName: company.tradeName,
+          cnpj: company.cnpj,
+          isPrimary: current.length === 0,
+        }]);
+    if (canViewCompanies) {
+      void refreshCompanies({ search: "" });
     }
   }
 
@@ -12672,7 +12694,20 @@ export default function HomePage() {
                   <h3 className="text-sm font-semibold text-slate-800">Empresas associadas</h3>
                   <p className="mt-1 text-xs text-slate-500">Selecione uma ou mais empresas. O vínculo é feito pelo cadastro, não pelo telefone.</p>
                 </div>
-                <span className="text-xs text-slate-500">{customerCompanyLinks.length} selecionada(s)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManageCompanies ? (
+                    <button
+                      type="button"
+                      onClick={() => setCustomerCompanyCreateOpen(true)}
+                      disabled={customerCompanyLinksLoading}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Adicionar empresa
+                    </button>
+                  ) : null}
+                  <span className="text-xs text-slate-500">{customerCompanyLinks.length} selecionada(s)</span>
+                </div>
               </div>
               {customerCompanyLinksLoading ? (
                 <p className="mt-3 text-sm text-slate-500">Carregando vínculos...</p>
@@ -14414,6 +14449,13 @@ export default function HomePage() {
             </div>
           </section>
         </div>
+      ) : null}
+      {customerCompanyCreateOpen && managementModal === "customer" ? (
+        <CompanyCreateDialog
+          request={apiFetch}
+          onClose={() => setCustomerCompanyCreateOpen(false)}
+          onCreated={handleCompanyCreatedForContact}
+        />
       ) : null}
     </main>
   );
