@@ -435,10 +435,28 @@ type CustomerItem = {
 type CompanyIdentity = {
   name: string;
   tradeName: string | null;
+  type: string | null;
 };
 
 function formatCompanyIdentity(company?: CompanyIdentity | null, legacyName?: string | null) {
   return company?.tradeName?.trim() || company?.name?.trim() || legacyName?.trim() || null;
+}
+
+function formatCompanyTypeLabel(type?: string | null) {
+  const value = type?.trim();
+  if (!value) return null;
+
+  const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (normalized === "lead" || normalized === "prospect") return "Lead";
+  if (normalized === "cliente" || normalized === "client" || normalized === "customer") return "Cliente";
+
+  return `${value.charAt(0).toLocaleUpperCase("pt-BR")}${value.slice(1)}`;
+}
+
+function companyTypeBadgeClass(label: string) {
+  if (label === "Lead") return "border border-amber-100 bg-amber-50 text-amber-700";
+  if (label === "Cliente") return "border border-emerald-100 bg-emerald-50 text-emerald-700";
+  return "border border-slate-200 bg-slate-100 text-slate-600";
 }
 
 type CustomerCompanyLink = {
@@ -2893,6 +2911,8 @@ export default function HomePage() {
       ? selectedTicketCustomer
       : null;
   }, [customers, selectedTicket, selectedTicketCustomer]);
+  const selectedCompanyLabel = formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName);
+  const selectedCompanyTypeLabel = formatCompanyTypeLabel(selectedCustomer?.company?.type);
   const selectedTicketDisplayName = React.useMemo(() => {
     if (!selectedTicket) return "";
     const baseName = selectedTicket.isGroup ? selectedTicket.customerName : (selectedCustomer?.name ?? selectedTicket.customerName);
@@ -10545,8 +10565,15 @@ export default function HomePage() {
                         <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
                       </div>
                     </div>
-                    {!selectedTicket.isGroup && formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName) ? (
-                      <div className="mt-0.5 truncate text-[12px] font-semibold text-slate-500">{formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName)}</div>
+                    {!selectedTicket.isGroup && selectedCompanyLabel ? (
+                      <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                        {selectedCompanyTypeLabel ? (
+                          <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${companyTypeBadgeClass(selectedCompanyTypeLabel)}`}>
+                            {selectedCompanyTypeLabel}
+                          </span>
+                        ) : null}
+                        <span className="truncate text-[12px] font-semibold text-slate-500">{selectedCompanyLabel}</span>
+                      </div>
                     ) : null}
                   </div>
                 </div>
