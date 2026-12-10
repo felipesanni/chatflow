@@ -20,6 +20,8 @@ export type CompanySummary = {
   contactCount: number;
 };
 
+export type CompanyContactOption = Pick<CompanySummary, "id" | "name" | "tradeName" | "cnpj">;
+
 type CompanyContact = {
   id: string;
   name: string;
@@ -661,6 +663,131 @@ export function CompaniesWorkspace({
           </section>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+export function CompanyCreateDialog({
+  request,
+  onClose,
+  onCreated,
+}: {
+  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  onClose: () => void;
+  onCreated: (company: CompanyContactOption) => void;
+}) {
+  const [form, setForm] = React.useState<CompanyForm>(emptyForm);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!form.name.trim()) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const payload = {
+        name: form.name.trim(),
+        tradeName: form.tradeName.trim() || null,
+        cnpj: form.cnpj.trim() || null,
+        phone: form.phone.trim() || null,
+        email: form.email.trim() || null,
+        website: form.website.trim() || null,
+        type: form.type.trim() || null,
+        status: form.status,
+        cnaeCode: form.cnaeCode.trim() || null,
+        cnaeDescription: form.cnaeDescription.trim() || null,
+        crmSyncEnabled: form.crmSyncEnabled,
+        addressStreet: form.addressStreet.trim() || null,
+        addressNumber: form.addressNumber.trim() || null,
+        addressComplement: form.addressComplement.trim() || null,
+        addressDistrict: form.addressDistrict.trim() || null,
+        addressCity: form.addressCity.trim() || null,
+        addressState: form.addressState.trim() || null,
+        addressZipCode: form.addressZipCode.trim() || null,
+      };
+      const result = await request<{ item: CompanyContactOption }>("/companies", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      onCreated(result.item);
+      onClose();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Falha ao cadastrar empresa.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-950/55 px-3 py-4 backdrop-blur-[2px] sm:px-6 sm:py-8">
+      <section role="dialog" aria-modal="true" aria-labelledby="contact-company-create-title" className="my-auto flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_32px_80px_rgba(15,23,42,0.28)] sm:max-h-[calc(100dvh-4rem)]">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6 sm:py-5">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-sky-600">Cadastro</div>
+            <h2 id="contact-company-create-title" className="mt-1 text-xl font-semibold tracking-[-0.03em] text-slate-900">Nova empresa</h2>
+            <p className="mt-1 text-sm text-slate-500">Cadastre a empresa e ela será selecionada neste contato.</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Fechar cadastro de empresa" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-slate-200 text-slate-500 transition hover:bg-slate-50 disabled:opacity-50">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <CompanyField label="Razão social *" value={form.name} onChange={(name) => setForm((current) => ({ ...current, name }))} required />
+              <CompanyField label="Nome fantasia" value={form.tradeName} onChange={(tradeName) => setForm((current) => ({ ...current, tradeName }))} />
+              <CompanyField label="CNPJ" value={form.cnpj} onChange={(cnpj) => setForm((current) => ({ ...current, cnpj }))} placeholder="00.000.000/0000-00" />
+              <CompanyField label="Telefone da empresa" value={form.phone} onChange={(phone) => setForm((current) => ({ ...current, phone }))} placeholder="Informe como consta no cadastro" type="tel" />
+              <CompanyField label="E-mail" value={form.email} onChange={(email) => setForm((current) => ({ ...current, email }))} type="email" />
+              <CompanyField label="Site" value={form.website} onChange={(website) => setForm((current) => ({ ...current, website }))} placeholder="https://" />
+              <CompanyField label="Tipo" value={form.type} onChange={(type) => setForm((current) => ({ ...current, type }))} placeholder="Lead, cliente..." />
+              <label className="block text-sm font-medium text-slate-600">
+                Situação
+                <select value={form.status} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value }))} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-slate-400">
+                  <option value="active">Ativa</option>
+                  <option value="inactive">Inativa</option>
+                  <option value="blocked">Bloqueada</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-600">
+                Enviar alterações ao CRM
+                <select value={form.crmSyncEnabled ? "yes" : "no"} onChange={(event) => setForm((current) => ({ ...current, crmSyncEnabled: event.target.value === "yes" }))} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-slate-400">
+                  <option value="no">Não sincronizar</option>
+                  <option value="yes">Sincronizar automaticamente</option>
+                </select>
+                <span className="mt-1 block text-xs font-normal text-slate-400">Ativado, envia alterações no próximo ciclo automático. Desativado, alterações feitas no CRM continuam sendo recebidas.</span>
+              </label>
+              <div className="border-t border-slate-100 pt-4 sm:col-span-2">
+                <h3 className="text-sm font-semibold text-slate-800">Atividade econômica</h3>
+              </div>
+              <CompanyField label="Código CNAE" value={form.cnaeCode} onChange={(cnaeCode) => setForm((current) => ({ ...current, cnaeCode }))} />
+              <CompanyField label="Descrição CNAE" value={form.cnaeDescription} onChange={(cnaeDescription) => setForm((current) => ({ ...current, cnaeDescription }))} />
+              <div className="border-t border-slate-100 pt-4 sm:col-span-2">
+                <h3 className="text-sm font-semibold text-slate-800">Endereço</h3>
+              </div>
+              <div className="sm:col-span-2">
+                <CompanyField label="Logradouro" value={form.addressStreet} onChange={(addressStreet) => setForm((current) => ({ ...current, addressStreet }))} />
+              </div>
+              <CompanyField label="Número" value={form.addressNumber} onChange={(addressNumber) => setForm((current) => ({ ...current, addressNumber }))} />
+              <CompanyField label="Complemento" value={form.addressComplement} onChange={(addressComplement) => setForm((current) => ({ ...current, addressComplement }))} />
+              <CompanyField label="Bairro" value={form.addressDistrict} onChange={(addressDistrict) => setForm((current) => ({ ...current, addressDistrict }))} />
+              <CompanyField label="Cidade" value={form.addressCity} onChange={(addressCity) => setForm((current) => ({ ...current, addressCity }))} />
+              <CompanyField label="Estado" value={form.addressState} onChange={(addressState) => setForm((current) => ({ ...current, addressState }))} />
+              <CompanyField label="CEP" value={form.addressZipCode} onChange={(addressZipCode) => setForm((current) => ({ ...current, addressZipCode }))} />
+            </div>
+            {error ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
+          </div>
+          <div className="flex shrink-0 flex-col-reverse gap-3 border-t border-slate-200 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+            <button type="button" onClick={onClose} disabled={saving} className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">Cancelar</button>
+            <button type="submit" disabled={saving || !form.name.trim()} className="inline-flex h-11 items-center justify-center rounded-2xl bg-[#1A1C32] px-5 text-sm font-semibold text-white transition hover:bg-[#111426] disabled:cursor-not-allowed disabled:bg-slate-300">
+              {saving ? "Salvando..." : "Criar e associar"}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }
