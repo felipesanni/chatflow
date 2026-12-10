@@ -10567,12 +10567,12 @@ export default function HomePage() {
                     </div>
                     {!selectedTicket.isGroup && selectedCompanyLabel ? (
                       <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 truncate text-[12px] font-semibold text-slate-500">{selectedCompanyLabel}</span>
                         {selectedCompanyTypeLabel ? (
                           <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${companyTypeBadgeClass(selectedCompanyTypeLabel)}`}>
                             {selectedCompanyTypeLabel}
                           </span>
                         ) : null}
-                        <span className="truncate text-[12px] font-semibold text-slate-500">{selectedCompanyLabel}</span>
                       </div>
                     ) : null}
                   </div>
