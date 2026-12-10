@@ -86,8 +86,9 @@ async function reconcileWithinTransaction(
   options: CustomerPhoneOptions = {},
 ): Promise<CustomerPhoneResult> {
   if (typeof prisma.$queryRawUnsafe === 'function') {
+    // Return a boolean scalar; Prisma cannot deserialize the advisory lock's void result.
     await prisma.$queryRawUnsafe(
-      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2)) IS NULL AS acquired',
       'customer-phone',
       phoneE164,
     );
