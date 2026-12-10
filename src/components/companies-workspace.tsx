@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Building2, Check, Link2, MapPin, Pencil, Plus, RefreshCw, Search, Users, X } from "lucide-react";
+import { Building2, Check, Link2, MapPin, Pencil, Plus, RefreshCw, Search, Trash2, Users, X } from "lucide-react";
 
 export type CompanySummary = {
   id: string;
@@ -31,6 +31,13 @@ type CompanyContact = {
 
 type CompanyDetail = Omit<CompanySummary, "contactCount"> & {
   contactCount?: number;
+  cnaeCode: string | null;
+  cnaeDescription: string | null;
+  addressStreet: string | null;
+  addressNumber: string | null;
+  addressComplement: string | null;
+  addressDistrict: string | null;
+  addressZipCode: string | null;
   contacts: CompanyContact[];
 };
 
@@ -43,9 +50,16 @@ type CompanyForm = {
   website: string;
   type: string;
   status: string;
+  cnaeCode: string;
+  cnaeDescription: string;
   crmSyncEnabled: boolean;
+  addressStreet: string;
+  addressNumber: string;
+  addressComplement: string;
+  addressDistrict: string;
   addressCity: string;
   addressState: string;
+  addressZipCode: string;
 };
 
 type CompaniesWorkspaceProps = {
@@ -58,6 +72,7 @@ type CompaniesWorkspaceProps = {
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   onSaved: (message: string) => void;
   onEditContact: (contactId: string) => void;
+  onDeleteCompany: (companyId: string, companyName: string, crmLinked: boolean) => Promise<boolean>;
 };
 
 const emptyForm: CompanyForm = {
@@ -69,9 +84,16 @@ const emptyForm: CompanyForm = {
   website: "",
   type: "",
   status: "active",
+  cnaeCode: "",
+  cnaeDescription: "",
   crmSyncEnabled: false,
+  addressStreet: "",
+  addressNumber: "",
+  addressComplement: "",
+  addressDistrict: "",
   addressCity: "",
   addressState: "",
+  addressZipCode: "",
 };
 
 function companyToForm(company: CompanyDetail): CompanyForm {
@@ -84,9 +106,16 @@ function companyToForm(company: CompanyDetail): CompanyForm {
     website: company.website ?? "",
     type: company.type ?? "",
     status: company.status ?? "active",
+    cnaeCode: company.cnaeCode ?? "",
+    cnaeDescription: company.cnaeDescription ?? "",
     crmSyncEnabled: Boolean(company.crmSyncEnabled),
+    addressStreet: company.addressStreet ?? "",
+    addressNumber: company.addressNumber ?? "",
+    addressComplement: company.addressComplement ?? "",
+    addressDistrict: company.addressDistrict ?? "",
     addressCity: company.addressCity ?? "",
     addressState: company.addressState ?? "",
+    addressZipCode: company.addressZipCode ?? "",
   };
 }
 
@@ -104,6 +133,7 @@ export function CompaniesWorkspace({
   request,
   onSaved,
   onEditContact,
+  onDeleteCompany,
 }: CompaniesWorkspaceProps) {
   const [selectedCompanyId, setSelectedCompanyId] = React.useState<string | null>(null);
   const [editingCompanyId, setEditingCompanyId] = React.useState<string | null>(null);
@@ -114,6 +144,14 @@ export function CompaniesWorkspace({
   const [form, setForm] = React.useState<CompanyForm>(emptyForm);
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [companyDeleteLoading, setCompanyDeleteLoading] = React.useState(false);
+  const [contactPickerOpen, setContactPickerOpen] = React.useState(false);
+  const [contactSearch, setContactSearch] = React.useState("");
+  const [contactCandidates, setContactCandidates] = React.useState<CompanyContact[]>([]);
+  const [contactDraft, setContactDraft] = React.useState<CompanyContact[]>([]);
+  const [contactCandidatesLoading, setContactCandidatesLoading] = React.useState(false);
+  const [contactPickerSaving, setContactPickerSaving] = React.useState(false);
+  const [contactPickerError, setContactPickerError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!selectedCompanyId && companies.length > 0) {
@@ -145,6 +183,32 @@ export function CompaniesWorkspace({
       current = false;
     };
   }, [companies, request, selectedCompanyId]);
+
+  React.useEffect(() => {
+    if (!contactPickerOpen || !selectedCompanyId) return;
+
+    let current = true;
+    const timeoutId = window.setTimeout(() => {
+      setContactCandidatesLoading(true);
+      setContactPickerError(null);
+      const query = new URLSearchParams({ search: contactSearch });
+      void request<{ items: CompanyContact[] }>(`/companies/${selectedCompanyId}/contact-candidates?${query.toString()}`, { method: "GET" })
+        .then((payload) => {
+          if (current) setContactCandidates(payload.items);
+        })
+        .catch((error) => {
+          if (current) setContactPickerError(error instanceof Error ? error.message : "Falha ao buscar contatos.");
+        })
+        .finally(() => {
+          if (current) setContactCandidatesLoading(false);
+        });
+    }, 180);
+
+    return () => {
+      current = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [contactPickerOpen, contactSearch, request, selectedCompanyId]);
 
   function startCreate() {
     setEditingCompanyId(null);
@@ -179,9 +243,16 @@ export function CompaniesWorkspace({
         website: form.website.trim() || null,
         type: form.type.trim() || null,
         status: form.status,
+        cnaeCode: form.cnaeCode.trim() || null,
+        cnaeDescription: form.cnaeDescription.trim() || null,
         crmSyncEnabled: form.crmSyncEnabled,
+        addressStreet: form.addressStreet.trim() || null,
+        addressNumber: form.addressNumber.trim() || null,
+        addressComplement: form.addressComplement.trim() || null,
+        addressDistrict: form.addressDistrict.trim() || null,
         addressCity: form.addressCity.trim() || null,
         addressState: form.addressState.trim() || null,
+        addressZipCode: form.addressZipCode.trim() || null,
       };
       if (isEditing && editingId) {
         await request(`/companies/${editingId}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -196,6 +267,63 @@ export function CompaniesWorkspace({
       setFormError(error instanceof Error ? error.message : "Falha ao salvar empresa.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openContactPicker() {
+    if (!detail) return;
+    setContactDraft(detail.contacts);
+    setContactSearch("");
+    setContactPickerError(null);
+    setContactPickerOpen(true);
+  }
+
+  function toggleContactCandidate(candidate: CompanyContact) {
+    setContactDraft((current) => current.some((contact) => contact.id === candidate.id)
+      ? current.filter((contact) => contact.id !== candidate.id)
+      : [...current, { ...candidate, isPrimaryCompany: false }]);
+  }
+
+  function togglePrimaryCompany(contactId: string) {
+    setContactDraft((current) => current.map((contact) => contact.id === contactId
+      ? { ...contact, isPrimaryCompany: !contact.isPrimaryCompany }
+      : contact));
+  }
+
+  async function saveCompanyContacts() {
+    if (!canManage || !detail) return;
+    setContactPickerSaving(true);
+    setContactPickerError(null);
+    try {
+      const payload = await request<{ items: CompanyContact[] }>(`/companies/${detail.id}/contacts`, {
+        method: "PUT",
+        body: JSON.stringify({
+          contacts: contactDraft.map((contact) => ({ customerId: contact.id, isPrimary: contact.isPrimaryCompany })),
+        }),
+      });
+      setDetail((current) => current ? { ...current, contacts: payload.items } : current);
+      setContactPickerOpen(false);
+      onRefresh();
+      onSaved("Contatos da empresa atualizados.");
+    } catch (error) {
+      setContactPickerError(error instanceof Error ? error.message : "Falha ao atualizar os contatos da empresa.");
+    } finally {
+      setContactPickerSaving(false);
+    }
+  }
+
+  async function deleteSelectedCompany() {
+    if (!canManage || !detail || companyDeleteLoading) return;
+    setCompanyDeleteLoading(true);
+    try {
+      const deleted = await onDeleteCompany(detail.id, detail.tradeName || detail.name, Boolean(detail.crmCompanyId));
+      if (deleted) {
+        setSelectedCompanyId(null);
+        setDetail(null);
+        setFormOpen(false);
+      }
+    } finally {
+      setCompanyDeleteLoading(false);
     }
   }
 
@@ -319,8 +447,23 @@ export function CompaniesWorkspace({
                   </select>
                   <span className="mt-1 block text-xs font-normal text-slate-400">Ativado, envia alterações no próximo ciclo automático. Desativado, interrompe o envio; alterações feitas no CRM continuam sendo recebidas.</span>
                 </label>
+                <div className="sm:col-span-2 border-t border-slate-100 pt-4">
+                  <h4 className="text-sm font-semibold text-slate-800">Atividade econômica</h4>
+                </div>
+                <CompanyField label="Código CNAE" value={form.cnaeCode} onChange={(cnaeCode) => setForm((current) => ({ ...current, cnaeCode }))} />
+                <CompanyField label="Descrição CNAE" value={form.cnaeDescription} onChange={(cnaeDescription) => setForm((current) => ({ ...current, cnaeDescription }))} />
+                <div className="sm:col-span-2 border-t border-slate-100 pt-4">
+                  <h4 className="text-sm font-semibold text-slate-800">Endereço</h4>
+                </div>
+                <div className="sm:col-span-2">
+                  <CompanyField label="Logradouro" value={form.addressStreet} onChange={(addressStreet) => setForm((current) => ({ ...current, addressStreet }))} />
+                </div>
+                <CompanyField label="Número" value={form.addressNumber} onChange={(addressNumber) => setForm((current) => ({ ...current, addressNumber }))} />
+                <CompanyField label="Complemento" value={form.addressComplement} onChange={(addressComplement) => setForm((current) => ({ ...current, addressComplement }))} />
+                <CompanyField label="Bairro" value={form.addressDistrict} onChange={(addressDistrict) => setForm((current) => ({ ...current, addressDistrict }))} />
                 <CompanyField label="Cidade" value={form.addressCity} onChange={(addressCity) => setForm((current) => ({ ...current, addressCity }))} />
                 <CompanyField label="Estado" value={form.addressState} onChange={(addressState) => setForm((current) => ({ ...current, addressState }))} />
+                <CompanyField label="CEP" value={form.addressZipCode} onChange={(addressZipCode) => setForm((current) => ({ ...current, addressZipCode }))} />
               </div>
 
               {formError ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p> : null}
@@ -352,7 +495,12 @@ export function CompaniesWorkspace({
                     </div>
                   </span>
                 </div>
-                {canManage ? <button type="button" onClick={startEdit} className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-600 hover:bg-slate-50"><Pencil className="h-4 w-4" />Editar</button> : null}
+                {canManage ? (
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button type="button" onClick={() => void deleteSelectedCompany()} disabled={companyDeleteLoading} className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 text-sm font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"><Trash2 className="h-4 w-4" />{companyDeleteLoading ? "Excluindo..." : "Excluir"}</button>
+                    <button type="button" onClick={startEdit} className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-600 hover:bg-slate-50"><Pencil className="h-4 w-4" />Editar</button>
+                  </div>
+                ) : null}
               </div>
 
               <dl className="mt-6 grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
@@ -364,13 +512,37 @@ export function CompaniesWorkspace({
                 <div className="text-sm"><dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Localização</dt><dd className="mt-1 inline-flex items-center gap-1.5 text-slate-700"><MapPin className="h-3.5 w-3.5 text-slate-400" />{displayLocation(detail) || "Não informado"}</dd></div>
               </dl>
 
+              <div className="mt-5">
+                <h4 className="mb-3 text-sm font-semibold text-slate-900">Atividade econômica</h4>
+                <dl className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
+                  <CompanyInfo label="Código CNAE" value={detail.cnaeCode} />
+                  <CompanyInfo label="Descrição CNAE" value={detail.cnaeDescription} />
+                </dl>
+              </div>
+
+              <div className="mt-5">
+                <h4 className="mb-3 text-sm font-semibold text-slate-900">Endereço</h4>
+                <dl className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
+                  <CompanyInfo label="Logradouro" value={detail.addressStreet} />
+                  <CompanyInfo label="Número" value={detail.addressNumber} />
+                  <CompanyInfo label="Complemento" value={detail.addressComplement} />
+                  <CompanyInfo label="Bairro" value={detail.addressDistrict} />
+                  <CompanyInfo label="Cidade" value={detail.addressCity} />
+                  <CompanyInfo label="Estado (UF)" value={detail.addressState} />
+                  <CompanyInfo label="CEP" value={detail.addressZipCode} />
+                </dl>
+              </div>
+
               <div className="mt-7">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-semibold text-slate-900">Contatos associados</h4>
                     <p className="mt-1 text-xs text-slate-500">Um contato pode aparecer em várias empresas.</p>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{detail.contacts.length}</span>
+                  <div className="flex items-center gap-2">
+                    {canManage ? <button type="button" onClick={openContactPicker} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"><Plus className="h-3.5 w-3.5" />Associar contatos</button> : null}
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{detail.contacts.length}</span>
+                  </div>
                 </div>
                 {detail.contacts.length ? (
                   <div className="mt-3 divide-y divide-slate-100 rounded-2xl border border-slate-200">
@@ -394,7 +566,7 @@ export function CompaniesWorkspace({
                   <div className="mt-3 rounded-2xl border border-dashed border-slate-200 px-4 py-8 text-center">
                     <Users className="mx-auto h-6 w-6 text-slate-300" />
                     <p className="mt-2 text-sm text-slate-600">Ainda não há contatos vinculados.</p>
-                    <p className="mt-1 text-xs text-slate-400">Associe contatos pela edição do cadastro do contato.</p>
+                    <p className="mt-1 text-xs text-slate-400">Use “Associar contatos” para escolher contatos existentes.</p>
                   </div>
                 )}
               </div>
@@ -408,6 +580,87 @@ export function CompaniesWorkspace({
           )}
         </section>
       </div>
+
+      {contactPickerOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !contactPickerSaving) setContactPickerOpen(false); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="company-contact-picker-title" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <header className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div>
+                <h3 id="company-contact-picker-title" className="text-lg font-semibold text-slate-900">Associar contatos</h3>
+                <p className="mt-1 text-sm text-slate-500">Escolha contatos existentes para vincular a {detail?.tradeName || detail?.name}.</p>
+              </div>
+              <button type="button" aria-label="Fechar seleção de contatos" disabled={contactPickerSaving} onClick={() => setContactPickerOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"><X className="h-4 w-4" /></button>
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+              <label className="relative block">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input autoFocus value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} placeholder="Buscar contato por nome, telefone ou e-mail" className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-800 outline-none transition focus:border-slate-400" />
+              </label>
+
+              <div>
+                <h4 className="mb-2 text-sm font-semibold text-slate-800">Contatos encontrados</h4>
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200">
+                  {contactCandidatesLoading ? (
+                    <p className="px-4 py-6 text-center text-sm text-slate-500">Buscando contatos...</p>
+                  ) : contactCandidates.length ? contactCandidates.map((candidate) => {
+                    const selected = contactDraft.some((contact) => contact.id === candidate.id);
+                    return (
+                      <label key={candidate.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0 hover:bg-slate-50">
+                        <input type="checkbox" checked={selected} onChange={() => toggleContactCandidate(candidate)} className="h-4 w-4 rounded border-slate-300 accent-slate-800" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-slate-800">{candidate.name}</span>
+                          <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
+                            {candidate.phone ? <span>{candidate.phone}</span> : null}
+                            {candidate.email ? <span className="truncate">{candidate.email}</span> : null}
+                          </span>
+                        </span>
+                        {selected ? <Check className="h-4 w-4 shrink-0 text-emerald-600" /> : null}
+                      </label>
+                    );
+                  }) : (
+                    <p className="px-4 py-6 text-center text-sm text-slate-500">Nenhum contato encontrado.</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <h4 className="text-sm font-semibold text-slate-800">Selecionados</h4>
+                  <span className="text-xs text-slate-500">{contactDraft.length} contato(s)</span>
+                </div>
+                {contactDraft.length ? (
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    {contactDraft.map((contact) => (
+                      <div key={contact.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-slate-800">{contact.name}</span>
+                          <span className="mt-0.5 block truncate text-xs text-slate-500">{contact.phone || contact.email || "Sem telefone ou e-mail"}</span>
+                        </span>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-600">
+                          <input type="checkbox" checked={contact.isPrimaryCompany} onChange={() => togglePrimaryCompany(contact.id)} className="h-4 w-4 rounded border-slate-300 accent-slate-800" />
+                          Empresa principal
+                        </label>
+                        <button type="button" onClick={() => setContactDraft((current) => current.filter((item) => item.id !== contact.id))} aria-label={`Remover ${contact.name}`} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X className="h-4 w-4" /></button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-sm text-slate-500">Nenhum contato selecionado.</p>
+                )}
+                <p className="mt-2 text-xs text-slate-400">“Empresa principal” atualiza a empresa principal no cadastro do contato. Um contato ainda pode estar associado a outras empresas.</p>
+              </div>
+
+              {contactPickerError ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{contactPickerError}</p> : null}
+            </div>
+
+            <footer className="flex justify-end gap-2 border-t border-slate-100 px-5 py-4 sm:px-6">
+              <button type="button" disabled={contactPickerSaving} onClick={() => setContactPickerOpen(false)} className="h-10 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancelar</button>
+              <button type="button" disabled={contactPickerSaving} onClick={() => void saveCompanyContacts()} className="h-10 rounded-xl bg-[#1A1C32] px-4 text-sm font-semibold text-white transition hover:bg-[#292c4c] disabled:opacity-50">{contactPickerSaving ? "Salvando..." : "Salvar associações"}</button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

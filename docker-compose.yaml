@@ -4,13 +4,24 @@ services:
     environment:
       POSTGRES_DB: chatflow
       POSTGRES_USER: chatflow
-      POSTGRES_PASSWORD: chatflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ambiente de deploy}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U chatflow -d chatflow"]
       interval: 10s
       timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
       retries: 5
 
   api:
@@ -20,38 +31,39 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       API_HOST: 0.0.0.0
       API_PORT: 3333
       API_LOG_LEVEL: info
-        CRM_API_BASE_URL: ${CRM_API_BASE_URL:-}
-        CRM_API_TOKEN: ${CRM_API_TOKEN:-}
-        CRM_SYNC_INTERVAL_SECONDS: ${CRM_SYNC_INTERVAL_SECONDS:-300}
-      DATABASE_URL: postgresql://chatflow:chatflow@postgres:5432/chatflow
-      SESSION_SECRET: change-this-in-production
-      WEB_APP_URL: https://web.seu-dominio.com
-      ADMIN_BOOTSTRAP_EMAIL: admin@chatflow.local
-      ADMIN_BOOTSTRAP_PASSWORD: change-this-password
-      ADMIN_BOOTSTRAP_NAME: Administrador ChatFlow
-    ports:
-      - "3333:3333"
+      CRM_API_BASE_URL: ${CRM_API_BASE_URL:-}
+      CRM_API_TOKEN: ${CRM_API_TOKEN:-}
+      CRM_SYNC_INTERVAL_SECONDS: ${CRM_SYNC_INTERVAL_SECONDS:-300}
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL para o PostgreSQL interno}
+      SESSION_SECRET: ${SESSION_SECRET:?Defina um SESSION_SECRET forte e persistente}
+      WEB_APP_URL: ${WEB_APP_URL:?Defina a URL publica do frontend}
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?Defina o email do primeiro administrador}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:?Defina a senha inicial do administrador}
+      ADMIN_BOOTSTRAP_NAME: ${ADMIN_BOOTSTRAP_NAME:-Administrador ChatFlow}
     restart: unless-stopped
 
   web:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:?Defina a URL publica da API para o Socket.IO}
     depends_on:
       api:
         condition: service_started
     environment:
       NODE_ENV: production
       API_PROXY_TARGET: http://api:3333/api
-      NEXT_PUBLIC_SOCKET_URL: https://api.seu-dominio.com
-    ports:
-      - "3000:3000"
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  redis_data:

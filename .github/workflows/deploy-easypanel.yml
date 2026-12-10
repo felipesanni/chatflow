@@ -1,0 +1,42 @@
+name: Deploy ChatFlow to EasyPanel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chatflow-easypanel-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy current main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check EasyPanel trigger secret
+        env:
+          EASYPANEL_DEPLOY_TRIGGER_URL: ${{ secrets.EASYPANEL_DEPLOY_TRIGGER_URL }}
+        run: |
+          if [ -z "$EASYPANEL_DEPLOY_TRIGGER_URL" ]; then
+            echo "::error::Configure EASYPANEL_DEPLOY_TRIGGER_URL em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: Build frontend and API images
+        run: docker compose --env-file .env.example build web api
+
+      - name: Trigger EasyPanel deployment
+        env:
+          EASYPANEL_DEPLOY_TRIGGER_URL: ${{ secrets.EASYPANEL_DEPLOY_TRIGGER_URL }}
+        run: curl --fail --silent --show-error --output /dev/null --max-time 30 "$EASYPANEL_DEPLOY_TRIGGER_URL"

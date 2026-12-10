@@ -6,6 +6,11 @@ import { apiTokenCanAccessTarget, apiTokenCanAccessTicket, buildApiTokenTicketSc
 import { deliverOutboundMessage } from '../../lib/outbound-messages.js';
 import { decodeTimestampCursor, encodeTimestampCursor } from '../../lib/timestamp-cursor.js';
 import {
+  CustomerPhoneIdentityConflictError,
+  normalizePhoneNumber,
+  resolveCustomerByPhone,
+} from '../../lib/customer-phone-identity.js';
+import {
   buildActiveTicketIdentityWhere,
   buildTicketAliasCandidates,
   buildTicketChatIdentity,
@@ -124,44 +129,30 @@ type ExternalTicketResult = {
   ticket: ExternalTicketSnapshot;
 };
 
-function normalizePhone(value: string) {
-  const digits = value.replace(/\D+/g, '');
-
-  if (digits.length === 10 || digits.length === 11) {
-    return `55${digits}`;
-  }
-
-  return digits;
-}
-
 async function findOrCreateCustomer(
   tx: Prisma.TransactionClient,
   params: { name?: string | null; phoneE164: string },
 ) {
-  const existing = await tx.customer.findFirst({
-    where: { phoneE164: params.phoneE164 },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  if (existing) {
-    if (params.name && existing.name !== params.name && !existing.isNameManuallySet) {
-      return tx.customer.update({
-        where: { id: existing.id },
-        data: { name: params.name },
-      });
-    }
-
-    return existing;
-  }
-
-  return tx.customer.create({
-    data: {
+  const resolution = await resolveCustomerByPhone(tx, params.phoneE164, {
+    createData: {
       id: randomUUID(),
-      name: params.name ?? params.phoneE164,
-      phoneE164: params.phoneE164,
+      name: params.name ?? normalizePhoneNumber(params.phoneE164) ?? params.phoneE164,
       isNameManuallySet: Boolean(params.name),
     },
+    updateExisting: async (transaction, existing) => {
+      const nextName = existing.crmContactId || existing.isNameManuallySet
+        ? existing.name
+        : params.name ?? existing.name;
+      if (nextName === existing.name) return existing;
+      return transaction.customer.update({
+        where: { id: existing.id },
+        data: { name: nextName, isNameManuallySet: Boolean(params.name) },
+      });
+    },
   });
+
+  if (resolution.conflict || !resolution.customer) throw new CustomerPhoneIdentityConflictError();
+  return resolution.customer;
 }
 
 function serializeExternalTicket(ticket: {
@@ -405,7 +396,7 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
       return reply.badRequest('Cursor de tickets invalido.');
     }
 
-    const normalizedPhone = query.phone ? normalizePhone(query.phone) : undefined;
+    const normalizedPhone = query.phone ? normalizePhoneNumber(query.phone) ?? undefined : undefined;
     const ticketAndFilters: Prisma.TicketWhereInput[] = [];
 
     if (cursor) {
@@ -503,7 +494,7 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
     if (!accessToken) return;
 
     const query = externalCustomerListQuerySchema.parse(request.query ?? {});
-    const normalizedPhone = query.phone ? normalizePhone(query.phone) : undefined;
+    const normalizedPhone = query.phone ? normalizePhoneNumber(query.phone) ?? undefined : undefined;
     const customerAndFilters: Prisma.CustomerWhereInput[] = [];
 
     if (normalizedPhone) {
@@ -699,7 +690,8 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
     if (!accessToken) return;
 
     const body = externalSendMessageBodySchema.parse(request.body);
-    const normalizedPhone = normalizePhone(body.phone);
+    const normalizedPhone = normalizePhoneNumber(body.phone);
+    if (!normalizedPhone) return reply.badRequest('Informe um telefone valido.');
     const remoteJid = normalizeTicketRemoteJid(normalizedPhone);
     const identity = buildTicketChatIdentity({
       remoteJid,
@@ -904,7 +896,14 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
         created: true,
         ticket,
       };
+    }).catch((error: unknown) => {
+      if (error instanceof CustomerPhoneIdentityConflictError) return null;
+      throw error;
     });
+
+    if (!ticketResult) {
+      return reply.conflict('Este telefone corresponde a mais de um contato ligado ao CRM. Resolva o vínculo antes de iniciar o atendimento.');
+    }
 
     if (!apiTokenCanAccessTicket(accessToken, {
       currentAgentId: ticketResult.ticket.currentAgent?.id ?? null,

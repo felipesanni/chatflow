@@ -8,6 +8,7 @@ import { fetchEvolutionGroupName, fetchEvolutionProfilePictureUrl } from './evol
 import { notifyInboundTicketMessage } from './inbound-notifications.js';
 import { processAutomationMessageReceived } from './automations-engine.js';
 import { redactEvolutionSensitiveFields } from './evolution-debug.js';
+import { resolveCustomerByPhone } from './customer-phone-identity.js';
 import {
   attachWhatsAppAttributionToTicket,
   extractWhatsAppAttributionMarker,
@@ -449,33 +450,30 @@ async function findOrCreateCustomer(
   prisma: FastifyInstance['prisma'],
   params: { name: string; phoneE164: string; avatarUrl?: string | null; preserveExistingName?: boolean },
 ) {
-  const existing = await prisma.customer.findFirst({
-    where: { phoneE164: params.phoneE164 },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  if (existing) {
-    const nextAvatarUrl = params.avatarUrl ?? existing.avatarUrl ?? null;
-    const nextName = existing.isNameManuallySet || params.preserveExistingName ? existing.name : params.name;
-
-    if (existing.name !== nextName || existing.avatarUrl !== nextAvatarUrl) {
-      return prisma.customer.update({
-        where: { id: existing.id },
-        data: { name: nextName, avatarUrl: nextAvatarUrl },
-      });
-    }
-
-    return existing;
-  }
-
-  return prisma.customer.create({
-    data: {
+  const resolution = await resolveCustomerByPhone(prisma, params.phoneE164, {
+    createData: {
       id: randomUUID(),
       name: params.name,
-      phoneE164: params.phoneE164,
       avatarUrl: params.avatarUrl ?? null,
     },
+    updateExisting: async (transaction, existing) => {
+      const nextAvatarUrl = params.avatarUrl ?? existing.avatarUrl ?? null;
+      const nextName = existing.crmContactId || existing.isNameManuallySet || params.preserveExistingName
+        ? existing.name
+        : params.name;
+
+      if (existing.name !== nextName || existing.avatarUrl !== nextAvatarUrl) {
+        return transaction.customer.update({
+          where: { id: existing.id },
+          data: { name: nextName, avatarUrl: nextAvatarUrl },
+        });
+      }
+
+      return existing;
+    },
   });
+
+  return resolution.conflict ? null : resolution.customer;
 }
 
 function resolveCustomerDisplayName(parsed: ReturnType<typeof parseEvolutionPayload>, currentName?: string | null) {

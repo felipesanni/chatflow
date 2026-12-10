@@ -7,6 +7,12 @@ import {
   decodeTimestampCursor,
   encodeTimestampCursor,
 } from '../../lib/timestamp-cursor.js';
+import {
+  normalizePhoneNumber as normalizePhone,
+  phoneNumberLookupCandidates as phoneLookupCandidates,
+  reconcileCustomerPhone,
+  resolveCustomerByPhone,
+} from '../../lib/customer-phone-identity.js';
 
 const customerListQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
@@ -41,26 +47,6 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
   }).refine((value) => value.companies.filter((item) => item.isPrimary).length <= 1, {
     message: 'Um contato pode ter no maximo uma empresa principal.',
   });
-
-  function normalizePhone(value: string | null | undefined) {
-    if (!value) return null;
-    const digits = value.replace(/\D+/g, '');
-    return digits || null;
-  }
-
-  function phoneLookupCandidates(value: string | null | undefined) {
-    const normalized = normalizePhone(value);
-    if (!normalized) return [];
-
-    const candidates = new Set([normalized]);
-    if (normalized.startsWith('55') && normalized.length > 11) {
-      candidates.add(normalized.slice(2));
-    } else if ((normalized.length === 10 || normalized.length === 11) && !normalized.startsWith('55')) {
-      candidates.add(`55${normalized}`);
-    }
-
-    return Array.from(candidates);
-  }
 
   function canViewCustomerTicket(
     viewerId: string,
@@ -269,10 +255,10 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     if (!access) return;
 
     const query = customerLookupQuerySchema.parse(request.query ?? {});
-    const phoneCandidates = phoneLookupCandidates(query.phone);
-    const customer = phoneCandidates.length > 0
-      ? await app.prisma.customer.findFirst({
-          where: { phoneE164: { in: phoneCandidates } },
+    const identity = await reconcileCustomerPhone(app.prisma, query.phone);
+    const customer = identity.customer
+      ? await app.prisma.customer.findUnique({
+          where: { id: identity.customer.id },
           select: {
             id: true,
             name: true,
@@ -576,21 +562,17 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const body = customerBodySchema.parse(request.body ?? {});
     const phone = normalizePhone(body.phone);
     const email = body.email?.trim() || null;
-
-    if (phone) {
-      const phoneConflict = await app.prisma.customer.findFirst({
-        where: { phoneE164: phone },
-        select: { id: true },
-      });
-
-      if (phoneConflict) {
-        return reply.conflict('Ja existe um contato com este telefone.');
-      }
-    }
+    const identity = phone
+      ? await reconcileCustomerPhone(app.prisma, phone)
+      : { customer: null, conflict: false, mergedCount: 0 };
+    if (identity.conflict) return reply.conflict('Este telefone está vinculado a mais de um contato do CRM.');
 
     if (email) {
       const emailConflict = await app.prisma.customer.findFirst({
-        where: { email },
+        where: {
+          email,
+          ...(identity.customer ? { id: { not: identity.customer.id } } : {}),
+        },
         select: { id: true },
       });
 
@@ -599,11 +581,10 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
-    const customer = await app.prisma.customer.create({
-      data: {
+    const resolution = await resolveCustomerByPhone(app.prisma, phone, {
+      createData: {
         id: randomUUID(),
         name: body.name.trim(),
-        phoneE164: phone,
         avatarUrl: null,
         email,
         companyName: body.companyName?.trim() || null,
@@ -613,9 +594,28 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         dashboardExcludedByUserId: body.dashboardExcluded ? access.session.userId : null,
         crmSyncEnabled: body.crmSyncEnabled ?? false,
       },
+      updateExisting: (transaction, existing) => transaction.customer.update({
+        where: { id: existing.id },
+        data: {
+          name: body.name.trim(),
+          phoneE164: phone,
+          email: email ?? existing.email,
+          companyName: body.companyName?.trim() || existing.companyName,
+          notes: body.notes?.trim()
+            ? [...new Set([existing.notes?.trim(), body.notes.trim()].filter(Boolean))].join('\n\n')
+            : existing.notes,
+          isNameManuallySet: true,
+          dashboardExcludedAt: body.dashboardExcluded ? existing.dashboardExcludedAt ?? new Date() : existing.dashboardExcludedAt,
+          dashboardExcludedByUserId: existing.dashboardExcludedByUserId
+            ?? (body.dashboardExcluded ? access.session.userId : null),
+          crmSyncEnabled: body.crmSyncEnabled ?? existing.crmSyncEnabled,
+        },
+      }),
     });
+    if (resolution.conflict || !resolution.customer) return reply.conflict('Este telefone está vinculado a mais de um contato do CRM.');
+    const customer = resolution.customer;
 
-    return reply.code(201).send({
+    return reply.code(resolution.created ? 201 : 200).send({
       item: {
         id: customer.id,
         name: customer.name,
@@ -652,25 +652,24 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       return reply.notFound('Contato nao encontrado.');
     }
 
-    if (phone) {
-      const phoneConflict = await app.prisma.customer.findFirst({
-        where: {
-          phoneE164: phone,
-          id: { not: params.customerId },
-        },
-        select: { id: true },
-      });
-
-      if (phoneConflict) {
-        return reply.conflict('Ja existe outro contato com este telefone.');
-      }
-    }
+    const identity = phone
+      ? await reconcileCustomerPhone(app.prisma, phone, { preferredCustomerId: existing.id })
+      : { customer: null, conflict: false, mergedCount: 0 };
+    if (identity.conflict) return reply.conflict('Este telefone está vinculado a mais de um contato do CRM.');
+    const targetCustomerId = identity.customer?.id ?? existing.id;
+    const current = targetCustomerId === existing.id
+      ? existing
+      : await app.prisma.customer.findUnique({
+          where: { id: targetCustomerId },
+          select: { id: true, phoneE164: true, crmContactId: true, crmSyncEnabled: true },
+        });
+    if (!current) return reply.notFound('Contato nao encontrado.');
 
     if (email) {
       const emailConflict = await app.prisma.customer.findFirst({
         where: {
           email,
-          id: { not: params.customerId },
+          id: { not: targetCustomerId },
         },
         select: { id: true },
       });
@@ -681,7 +680,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const customer = await app.prisma.customer.update({
-      where: { id: params.customerId },
+      where: { id: targetCustomerId },
       data: {
         name: body.name.trim(),
         phoneE164: phone,
@@ -691,7 +690,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         isNameManuallySet: true,
         dashboardExcludedAt: body.dashboardExcluded ? new Date() : null,
         dashboardExcludedByUserId: body.dashboardExcluded ? access.session.userId : null,
-        crmSyncEnabled: body.crmSyncEnabled ?? existing.crmSyncEnabled,
+        crmSyncEnabled: body.crmSyncEnabled ?? current.crmSyncEnabled,
       },
     });
 

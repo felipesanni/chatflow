@@ -36,6 +36,8 @@ export const permissionDefinitions = [
   { key: 'api.manage', group: 'API', label: 'Gerenciar tokens da API' },
   { key: 'contacts.view', group: 'Contatos', label: 'Visualizar contatos' },
   { key: 'contacts.manage', group: 'Contatos', label: 'Cadastrar e editar contatos' },
+  { key: 'companies.view', group: 'Empresas', label: 'Visualizar empresas' },
+  { key: 'companies.manage', group: 'Empresas', label: 'Cadastrar e editar empresas' },
   { key: 'profile.view', group: 'Perfil', label: 'Visualizar perfil' },
   { key: 'activity.view', group: 'Atividade', label: 'Visualizar atividade operacional' },
   { key: 'calendar.view', group: 'Agenda', label: 'Visualizar agenda operacional' },
@@ -97,6 +99,8 @@ export function defaultPermissionsForRole(role: UserRole): PermissionMap {
     'api.manage': false,
     'contacts.view': true,
     'contacts.manage': false,
+    'companies.view': true,
+    'companies.manage': false,
     'profile.view': true,
     'activity.view': true,
     'calendar.view': true,
@@ -119,6 +123,18 @@ export function resolvePermissions(role: UserRole, raw: Prisma.JsonValue | null 
     if (typeof value === 'boolean') {
       parsed[key] = value;
     }
+  }
+
+  const legacyPermissions = raw as Record<string, unknown>;
+  if (typeof legacyPermissions['companies.view'] !== 'boolean') {
+    parsed['companies.view'] = typeof legacyPermissions['contacts.view'] === 'boolean'
+      ? legacyPermissions['contacts.view']
+      : defaults['companies.view'];
+  }
+  if (typeof legacyPermissions['companies.manage'] !== 'boolean') {
+    parsed['companies.manage'] = typeof legacyPermissions['contacts.manage'] === 'boolean'
+      ? legacyPermissions['contacts.manage']
+      : defaults['companies.manage'];
   }
 
   return parsed;

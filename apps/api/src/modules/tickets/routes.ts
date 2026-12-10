@@ -19,6 +19,12 @@ import {
   groupTicketVisibilityWhere,
   isGroupTicketHiddenForViewer,
 } from '../../lib/group-ticket-visibility.js';
+import {
+  CustomerPhoneIdentityConflictError,
+  normalizePhoneNumber,
+  phoneNumberLookupCandidates,
+  resolveCustomerByPhone,
+} from '../../lib/customer-phone-identity.js';
 
 const booleanQueryParam = z.preprocess((value) => {
   if (value === undefined || value === null || value === '') {
@@ -116,16 +122,6 @@ const updateGroupHiddenUsersBodySchema = z.object({
   userIds: z.array(z.string().uuid()).max(500, 'Limite de 500 usuarios por grupo.').default([]),
 });
 
-function normalizePhone(value: string) {
-  const digits = value.replace(/\D+/g, '');
-
-  if (digits.length === 10 || digits.length === 11) {
-    return `55${digits}`;
-  }
-
-  return digits;
-}
-
 const ticketCustomerSelect = {
   id: true,
   name: true,
@@ -133,27 +129,21 @@ const ticketCustomerSelect = {
   avatarUrl: true,
   email: true,
   companyName: true,
+  companyLinks: {
+    where: { isPrimary: true },
+    take: 1,
+    select: {
+      company: {
+        select: { name: true, tradeName: true },
+      },
+    },
+  },
   notes: true,
   dashboardExcludedAt: true,
   crmSyncEnabled: true,
   createdAt: true,
   updatedAt: true,
 } as const;
-
-function phoneLookupCandidates(value: string | null | undefined) {
-  if (!value) return [];
-
-  const digits = value.replace(/\D+/g, '');
-  if (!digits) return [];
-
-  const normalized = normalizePhone(digits);
-  const candidates = new Set([digits, normalized]);
-  if (digits.startsWith('55') && digits.length > 11) {
-    candidates.add(digits.slice(2));
-  }
-
-  return Array.from(candidates);
-}
 
 class TicketMergeConflictError extends Error {}
 
@@ -229,30 +219,30 @@ async function findOrCreateCustomer(
   prisma: FastifyPluginAsync extends never ? never : any,
   params: { name?: string | null; phoneE164: string },
 ) {
-  const existing = await prisma.customer.findFirst({
-    where: { phoneE164: params.phoneE164 },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  if (existing) {
-    if (params.name && existing.name !== params.name && !existing.isNameManuallySet) {
-      return prisma.customer.update({
-        where: { id: existing.id },
-        data: { name: params.name },
-      });
-    }
-
-    return existing;
-  }
-
-  return prisma.customer.create({
-    data: {
+  const phoneE164 = normalizePhoneNumber(params.phoneE164);
+  const resolution = await resolveCustomerByPhone(prisma, phoneE164, {
+    createData: {
       id: randomUUID(),
-      name: params.name ?? params.phoneE164,
-      phoneE164: params.phoneE164,
+      name: params.name ?? phoneE164 ?? params.phoneE164,
       isNameManuallySet: Boolean(params.name),
     },
+    updateExisting: async (transaction, existing) => {
+      const nextName = existing.crmContactId || existing.isNameManuallySet
+        ? existing.name
+        : params.name ?? existing.name;
+      if (nextName === existing.name) return existing;
+      return transaction.customer.update({
+        where: { id: existing.id },
+        data: { name: nextName, isNameManuallySet: Boolean(params.name) },
+      });
+    },
   });
+
+  if (resolution.conflict || !resolution.customer) {
+    throw new CustomerPhoneIdentityConflictError();
+  }
+
+  return resolution.customer;
 }
 
 function serializeTicketCustomer(customer: any) {
@@ -265,6 +255,7 @@ function serializeTicketCustomer(customer: any) {
     avatarUrl: customer.avatarUrl,
     email: customer.email,
     companyName: customer.companyName,
+    company: customer.companyLinks?.[0]?.company ?? null,
     notes: customer.notes,
     dashboardExcluded: Boolean(customer.dashboardExcludedAt),
     crmSyncEnabled: customer.crmSyncEnabled,
@@ -280,7 +271,7 @@ async function hydrateTicketCustomers(prisma: any, tickets: any[]) {
   for (const ticket of tickets) {
     if (ticket.isGroup || ticket.customer) continue;
 
-    for (const candidate of phoneLookupCandidates(ticket.externalContactId ?? ticket.externalChatId)) {
+    for (const candidate of phoneNumberLookupCandidates(ticket.externalContactId ?? ticket.externalChatId)) {
       phoneCandidates.add(candidate);
     }
   }
@@ -293,20 +284,18 @@ async function hydrateTicketCustomers(prisma: any, tickets: any[]) {
     where: { phoneE164: { in: Array.from(phoneCandidates) } },
     select: ticketCustomerSelect,
   });
-  const customersByPhone = new Map<string, any>(
-    customers
-      .filter((customer: any) => typeof customer.phoneE164 === 'string')
-      .map((customer: any) => [customer.phoneE164, customer]),
-  );
-
   return tickets.map((ticket) => {
     if (ticket.isGroup || ticket.customer) {
       return ticket;
     }
 
-    const customer = phoneLookupCandidates(ticket.externalContactId ?? ticket.externalChatId)
-      .map((candidate) => customersByPhone.get(candidate))
-      .find(Boolean) ?? null;
+    const matchingCustomerIds = new Set(phoneNumberLookupCandidates(ticket.externalContactId ?? ticket.externalChatId)
+      .flatMap((candidate) => customers
+        .filter((customer: any) => customer.phoneE164 === candidate)
+        .map((customer: any) => customer.id)));
+    const customer = matchingCustomerIds.size === 1
+      ? customers.find((item: any) => item.id === [...matchingCustomerIds][0]) ?? null
+      : null;
 
     return customer
       ? { ...ticket, customer, customerId: ticket.customerId ?? customer.id }
@@ -841,7 +830,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         status: ticket.status,
         customerName: (ticket.isGroup && typeof ticket.title === 'string' && ticket.title.trim().length > 0)
           ? ticket.title.trim()
-          : ticket.customerNameSnapshot,
+          : ticket.customer?.name ?? ticket.customerNameSnapshot,
         manualGroupName: ticket.isGroup && typeof ticket.title === 'string' && ticket.title.trim().length > 0
           ? ticket.title.trim()
           : null,
@@ -1394,7 +1383,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
     const session = access.session;
 
     const body = createTicketBodySchema.parse(request.body ?? {});
-    const normalizedPhone = normalizePhone(body.phone);
+    const normalizedPhone = normalizePhoneNumber(body.phone);
 
     if (!normalizedPhone || !normalizedPhone.startsWith('55')) {
       return reply.badRequest('Informe um telefone valido.');
@@ -1435,6 +1424,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
       const existingTicket = await tx.ticket.findFirst({
         where: buildActiveTicketIdentityWhere(instance.id, chatIdentity),
         include: {
+          customer: true,
           currentAgent: true,
           currentQueue: true,
           whatsappInstance: true,
@@ -1455,7 +1445,9 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         name: body.customerName ?? null,
         phoneE164: normalizedPhone,
       });
-      const customerName = body.customerName ?? customer.name ?? normalizedPhone;
+      const customerName = customer.crmContactId || customer.isNameManuallySet
+        ? customer.name
+        : body.customerName ?? customer.name ?? normalizedPhone;
 
       const ticket = await tx.ticket.create({
         data: {
@@ -1472,6 +1464,7 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
           isGroup: false,
         },
         include: {
+          customer: true,
           currentAgent: true,
           currentQueue: true,
           whatsappInstance: true,
@@ -1495,7 +1488,14 @@ export const ticketRoutes: FastifyPluginAsync = async (app) => {
         item: ticket,
         created: true,
       };
+    }).catch((error: unknown) => {
+      if (error instanceof CustomerPhoneIdentityConflictError) return null;
+      throw error;
     });
+
+    if (!result) {
+      return reply.conflict('Este telefone corresponde a mais de um contato ligado ao CRM. Resolva o vínculo do contato antes de abrir o ticket.');
+    }
 
     for (const alias of aliasCandidates) {
       await app.prisma.ticketChatAlias.upsert({

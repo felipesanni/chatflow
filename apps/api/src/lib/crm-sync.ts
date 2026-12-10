@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { CrmApiClient, CrmApiError, type CrmRecord, type CrmResource } from './crm-api-client.js';
 import { loadEnv } from '../config/env.js';
+import { normalizePhoneNumber, resolveCustomerByPhone } from './customer-phone-identity.js';
 
 const SYNC_OVERLAP_MS = 2 * 60 * 1000;
+const FULL_COMPANY_RECONCILIATION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+type SyncCheckpointResource = CrmResource | 'companies_reconciliation';
 
 export class CrmSyncError extends Error {
   constructor(message: string, public readonly statusCode = 502) {
@@ -178,28 +181,11 @@ async function touchLinkedContacts(app: FastifyInstance, companyId: string) {
 }
 
 async function upsertRemoteContact(app: FastifyInstance, record: CrmRecord, syncedAt = new Date()) {
-  const phone = asDigits(record.phone) || asDigits(record.phoneNormalized);
+  const phone = normalizePhoneNumber(record.phone) ?? normalizePhoneNumber(record.phoneNormalized);
   if (!phone) return { created: false, updated: false, linkedByPhone: false, conflict: true };
 
   const byCrmId = await app.prisma.customer.findUnique({ where: { crmContactId: record.id } });
-  let existing = byCrmId;
-  let linkedByPhone = false;
-  if (!existing) {
-    const candidates = phoneMatchCandidates(record.phone ?? record.phoneNormalized);
-    const matches = candidates.length
-      ? await app.prisma.customer.findMany({ where: { phoneE164: { in: candidates } }, take: 3 })
-      : [];
-    if (matches.length > 1) return { created: false, updated: false, linkedByPhone: false, conflict: true };
-    if (matches.length === 1) {
-      if (matches[0]!.crmContactId && matches[0]!.crmContactId !== record.id) {
-        return { created: false, updated: false, linkedByPhone: false, conflict: true };
-      }
-      existing = matches[0]!;
-      linkedByPhone = true;
-    }
-  }
-
-  const data = {
+  const buildData = (existing: any | null) => ({
     crmContactId: record.id,
     name: asText(record.name) ?? existing?.name ?? phone,
     phoneE164: phone,
@@ -210,32 +196,32 @@ async function upsertRemoteContact(app: FastifyInstance, record: CrmRecord, sync
     crmSyncedAt: syncedAt,
     crmSyncEnabled: existing?.crmSyncEnabled ?? false,
     updatedAt: syncedAt,
-  };
-  let customer;
-  let created = false;
-  try {
-    customer = existing
-      ? await app.prisma.customer.update({ where: { id: existing.id }, data })
-      : await app.prisma.customer.create({
-          data: {
-            id: randomUUID(),
-            ...data,
-            avatarUrl: asText(record.avatarUrl),
-            notes: null,
-            isNameManuallySet: false,
-            createdAt: syncedAt,
-          },
-        });
-    created = !existing;
-  } catch (error) {
-    if ((error as { code?: string })?.code === 'P2002') {
-      return { created: false, updated: false, linkedByPhone: false, conflict: true };
-    }
-    throw error;
+  });
+  const resolution = await resolveCustomerByPhone(app.prisma, phone, {
+    preferredCustomerId: byCrmId?.id,
+    expectedCrmContactId: record.id,
+    createData: {
+      id: randomUUID(),
+      ...buildData(null),
+      avatarUrl: asText(record.avatarUrl),
+      notes: null,
+      isNameManuallySet: false,
+      createdAt: syncedAt,
+    },
+    updateExisting: (transaction, existing) => transaction.customer.update({
+      where: { id: existing.id },
+      data: buildData(existing),
+    }),
+  });
+  if (resolution.conflict || !resolution.customer) {
+    return { created: false, updated: false, linkedByPhone: false, conflict: true };
   }
+  const customer = resolution.customer;
+  const created = Boolean(resolution.created);
+  const linkedByPhone = !byCrmId && !created;
 
   await syncRemoteCompanyContactLinks(app, customer.id, record);
-  return { created, updated: Boolean(existing), linkedByPhone, conflict: false };
+  return { created, updated: !created, linkedByPhone, conflict: false };
 }
 
 async function collectChangedRecords(client: CrmApiClient, resource: CrmResource, from: Date | undefined, to: Date) {
@@ -256,7 +242,7 @@ async function collectChangedRecords(client: CrmApiClient, resource: CrmResource
 
 async function saveCheckpoint(
   app: FastifyInstance,
-  resource: CrmResource,
+  resource: SyncCheckpointResource,
   values: { lastSyncedAt?: Date | null; lastAttemptAt: Date; lastError?: string | null; lastStats?: SyncStats },
 ) {
   await app.prisma.crmSyncCheckpoint.upsert({
@@ -280,10 +266,20 @@ async function saveCheckpoint(
 }
 
 async function syncCompaniesFromCrm(app: FastifyInstance, client: CrmApiClient, stats: SyncStats) {
-  const checkpoint = await app.prisma.crmSyncCheckpoint.findUnique({ where: { resource: 'companies' } });
+  const [checkpoint, reconciliationCheckpoint] = await Promise.all([
+    app.prisma.crmSyncCheckpoint.findUnique({ where: { resource: 'companies' } }),
+    app.prisma.crmSyncCheckpoint.findUnique({ where: { resource: 'companies_reconciliation' } }),
+  ]);
   const now = new Date();
-  const from = checkpoint?.lastSyncedAt ? new Date(checkpoint.lastSyncedAt.getTime() - SYNC_OVERLAP_MS) : undefined;
+  const fullReconciliationDue = !reconciliationCheckpoint?.lastSyncedAt ||
+    now.getTime() - reconciliationCheckpoint.lastSyncedAt.getTime() >= FULL_COMPANY_RECONCILIATION_INTERVAL_MS;
+  const from = !fullReconciliationDue && checkpoint?.lastSyncedAt
+    ? new Date(checkpoint.lastSyncedAt.getTime() - SYNC_OVERLAP_MS)
+    : undefined;
   await saveCheckpoint(app, 'companies', { lastAttemptAt: now });
+  if (fullReconciliationDue) {
+    await saveCheckpoint(app, 'companies_reconciliation', { lastAttemptAt: now });
+  }
   try {
     const records = await collectChangedRecords(client, 'companies', from, now);
     for (const record of records) {
@@ -299,18 +295,35 @@ async function syncCompaniesFromCrm(app: FastifyInstance, client: CrmApiClient, 
         throw error;
       }
     }
+    const lastError = stats.conflicts ? stats.conflicts + ' conflito(s) ao associar empresas.' : null;
     await saveCheckpoint(app, 'companies', {
       lastAttemptAt: now,
       lastSyncedAt: now,
-      lastError: stats.conflicts ? stats.conflicts + ' conflito(s) ao associar empresas.' : null,
+      lastError,
       lastStats: stats,
     });
+    if (fullReconciliationDue) {
+      await saveCheckpoint(app, 'companies_reconciliation', {
+        lastAttemptAt: now,
+        lastSyncedAt: now,
+        lastError,
+        lastStats: stats,
+      });
+    }
   } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Falha ao sincronizar empresas do CRM.';
     await saveCheckpoint(app, 'companies', {
       lastAttemptAt: now,
-      lastError: error instanceof Error ? error.message : 'Falha ao sincronizar empresas do CRM.',
+      lastError: errorMessage,
       lastStats: stats,
     });
+    if (fullReconciliationDue) {
+      await saveCheckpoint(app, 'companies_reconciliation', {
+        lastAttemptAt: now,
+        lastError: errorMessage,
+        lastStats: stats,
+      });
+    }
     throw error;
   }
 }

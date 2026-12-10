@@ -11,6 +11,7 @@ import { automationsRuntimePlugin } from './plugins/automations-runtime.js';
 import { whatsappAttributionRuntimePlugin } from './plugins/whatsapp-attribution-runtime.js';
 import { ensureBootstrapAdmin } from './lib/bootstrap-admin.js';
 import { ensureOperationalSchema } from './lib/ensure-operational-schema.js';
+import { reconcileAllCustomerPhones } from './lib/customer-phone-identity.js';
 import { createEvolutionDebugMonitor } from './lib/evolution-debug.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { dashboardRoutes } from './modules/dashboard/routes.js';
@@ -60,6 +61,16 @@ export async function buildApp() {
   });
   app.decorate('evolutionDebug', createEvolutionDebugMonitor());
   await ensureOperationalSchema(app);
+  const customerPhoneReconciliation = await reconcileAllCustomerPhones(app.prisma);
+  if (customerPhoneReconciliation.merged > 0 || customerPhoneReconciliation.ticketsLinked > 0) {
+    app.log.info(customerPhoneReconciliation, 'Contatos duplicados por telefone foram consolidados.');
+  }
+  if (customerPhoneReconciliation.conflicts > 0) {
+    app.log.warn(customerPhoneReconciliation, 'Alguns números têm contatos ligados a IDs diferentes do CRM e foram preservados sem mesclagem.');
+  }
+  if (customerPhoneReconciliation.failed > 0) {
+    app.log.warn(customerPhoneReconciliation, 'Alguns contatos não puderam ser reconciliados durante a inicialização.');
+  }
   await ensureBootstrapAdmin(app, env);
   await app.register(evolutionSocketsPlugin);
   await app.register(automationsRuntimePlugin);

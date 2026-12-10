@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 import { io, type Socket } from "socket.io-client";
@@ -418,6 +418,7 @@ type CustomerItem = {
   avatarUrl?: string | null;
   email: string | null;
   companyName: string | null;
+  company?: CompanyIdentity | null;
   crmSyncEnabled?: boolean;
   notes: string | null;
   dashboardExcluded?: boolean;
@@ -430,6 +431,18 @@ type CustomerItem = {
     queueName: string | null;
   } | null;
 };
+
+type CompanyIdentity = {
+  name: string;
+  tradeName: string | null;
+};
+
+function formatCompanyIdentity(company?: CompanyIdentity | null, legacyName?: string | null) {
+  const values = [company?.name, company?.tradeName]
+    .map((value) => value?.trim() ?? "")
+    .filter((value, index, all) => Boolean(value) && all.findIndex((candidate) => candidate.toLocaleLowerCase("pt-BR") === value.toLocaleLowerCase("pt-BR")) === index);
+  return values.length ? values.join(" - ") : legacyName?.trim() || null;
+}
 
 type CustomerCompanyLink = {
   id: string;
@@ -730,6 +743,8 @@ const permissionDefinitions = [
   { key: "api.manage", group: "API", label: "Gerenciar tokens da API" },
   { key: "contacts.view", group: "Contatos", label: "Visualizar contatos" },
   { key: "contacts.manage", group: "Contatos", label: "Cadastrar e editar contatos" },
+  { key: "companies.view", group: "Empresas", label: "Visualizar empresas" },
+  { key: "companies.manage", group: "Empresas", label: "Cadastrar e editar empresas" },
   { key: "profile.view", group: "Perfil", label: "Visualizar perfil" },
   { key: "activity.view", group: "Atividade", label: "Visualizar atividade operacional" },
   { key: "calendar.view", group: "Agenda", label: "Visualizar agenda operacional" },
@@ -753,7 +768,7 @@ const workspacePermissions: Record<WorkspaceKey, PermissionKey> = {
   team: "team.view",
   api: "api.view",
   contacts: "contacts.view",
-  companies: "contacts.view",
+  companies: "companies.view",
   profile: "profile.view",
   calendar: "calendar.view",
   automations: "automations.view",
@@ -804,6 +819,8 @@ function defaultPermissionsForRole(role: "admin" | "agent"): PermissionMap {
     "api.manage": false,
     "contacts.view": true,
     "contacts.manage": false,
+    "companies.view": true,
+    "companies.manage": false,
     "profile.view": true,
     "activity.view": true,
     "calendar.view": true,
@@ -822,6 +839,16 @@ function normalizePermissions(role: "admin" | "agent", raw?: Partial<Record<Perm
     if (typeof raw[key] === "boolean") {
       normalized[key] = raw[key] as boolean;
     }
+  }
+  if (typeof raw["companies.view"] !== "boolean") {
+    normalized["companies.view"] = typeof raw["contacts.view"] === "boolean"
+      ? raw["contacts.view"]
+      : defaults["companies.view"];
+  }
+  if (typeof raw["companies.manage"] !== "boolean") {
+    normalized["companies.manage"] = typeof raw["contacts.manage"] === "boolean"
+      ? raw["contacts.manage"]
+      : defaults["companies.manage"];
   }
   return normalized;
 }
@@ -2450,6 +2477,9 @@ export default function HomePage() {
   const [queues, setQueues] = React.useState<QueueItem[]>([]);
   const [customers, setCustomers] = React.useState<CustomerItem[]>([]);
   const [companies, setCompanies] = React.useState<CompanySummary[]>([]);
+  const [customerCompanyOptions, setCustomerCompanyOptions] = React.useState<Array<Pick<CompanySummary, "id" | "name" | "tradeName" | "cnpj">>>([]);
+  const [customerCompanyOptionsLoading, setCustomerCompanyOptionsLoading] = React.useState(false);
+  const [customerCompanyOptionsError, setCustomerCompanyOptionsError] = React.useState<string | null>(null);
   const [selectedTicketCustomer, setSelectedTicketCustomer] = React.useState<CustomerItem | null>(null);
   const [selectedTicketAttributions, setSelectedTicketAttributions] = React.useState<TicketWhatsAppAttribution[]>([]);
   const [ticketAttributionLoading, setTicketAttributionLoading] = React.useState(false);
@@ -2807,6 +2837,7 @@ export default function HomePage() {
   const customerRequestIdRef = React.useRef(0);
   const customerSearchRef = React.useRef("");
   const customerCompanyLoadRequestRef = React.useRef(0);
+  const customerCompanyOptionsRequestRef = React.useRef(0);
   const companyRequestIdRef = React.useRef(0);
   ticketViewKeyRef.current = `${activeWorkspace}:${showArchivedTickets ? "archived" : "active"}`;
   const ticketsRef = React.useRef<TicketItem[]>([]);
@@ -2844,6 +2875,8 @@ export default function HomePage() {
   const selectedCustomer = React.useMemo(() => {
     if (!selectedTicket) return null;
 
+    if (selectedTicket.customer) return selectedTicket.customer;
+
     const customerById = selectedTicket.customerId
       ? customers.find((customer) => customer.id === selectedTicket.customerId)
       : null;
@@ -2852,8 +2885,6 @@ export default function HomePage() {
     const selectedDigits = onlyPhoneDigits(selectedTicket.externalContactId ?? selectedTicket.externalChatId);
     const customerByPhone = customers.find((customer) => onlyPhoneDigits(customer.phone ?? "") === selectedDigits);
     if (customerByPhone) return customerByPhone;
-
-    if (selectedTicket.customer) return selectedTicket.customer;
 
     if (selectedTicket.customerId) {
       if (selectedTicketCustomer?.id === selectedTicket.customerId) {
@@ -3223,12 +3254,13 @@ export default function HomePage() {
         : customers.find((customer) => onlyPhoneDigits(customer.phone ?? "") === onlyPhoneDigits(ticket.externalContactId ?? ticket.externalChatId)));
 
     const baseName = ticket.isGroup ? ticket.customerName : (matchedCustomer?.name ?? ticket.customerName);
-    return ticket.isGroup ? baseName : (matchedCustomer?.companyName ? `${baseName} - ${matchedCustomer.companyName}` : baseName);
+    const companyLabel = formatCompanyIdentity(matchedCustomer?.company, matchedCustomer?.companyName);
+    return ticket.isGroup ? baseName : (companyLabel ? `${baseName} - ${companyLabel}` : baseName);
   }
 
   function formatCustomerDisplayName(customer: CustomerItem) {
     const baseName = customer.name.trim();
-    const companyName = customer.companyName?.trim();
+    const companyName = formatCompanyIdentity(customer.company, customer.companyName);
     return companyName ? `${baseName} - ${companyName}` : baseName;
   }
 
@@ -3263,6 +3295,8 @@ export default function HomePage() {
   const canReplyUnassignedTickets = currentUser.permissions["tickets.replyUnassigned"];
   const canViewContacts = currentUser.permissions["contacts.view"];
   const canManageContacts = currentUser.permissions["contacts.manage"];
+  const canViewCompanies = currentUser.permissions["companies.view"];
+  const canManageCompanies = currentUser.permissions["companies.manage"];
   const canBulkDeleteTickets = currentUser.permissions["tickets.bulkDelete"];
   const canBulkDeleteMessages = currentUser.permissions["messages.bulkDelete"];
   const canViewClosedTickets = currentUser.permissions["tickets.closedView"];
@@ -4450,16 +4484,39 @@ export default function HomePage() {
   }, [customerBeforeCursor, customerHasMore, customerListLoading, customerOlderLoading, refreshCustomers]);
 
   const refreshCompanies = React.useCallback(async (options: { search?: string } = {}) => {
-    if (!user || !normalizePermissions(user.role, user.permissions)["contacts.view"]) return;
+    if (!user || !normalizePermissions(user.role, user.permissions)["companies.view"]) return;
     const requestId = companyRequestIdRef.current + 1;
     companyRequestIdRef.current = requestId;
     setCompanyListLoading(true);
     try {
-      const query = new URLSearchParams({ limit: "500" });
       const search = (options.search ?? "").trim();
-      if (search) query.set("search", search);
-      const payload = await apiFetch<{ items: CompanySummary[] }>(`/companies?${query.toString()}`, { method: "GET" });
-      if (requestId === companyRequestIdRef.current) setCompanies(Array.isArray(payload.items) ? payload.items : []);
+      const items: CompanySummary[] = [];
+      let cursor: string | null = null;
+      let hasMore = true;
+      let pageCount = 0;
+
+      while (hasMore && requestId === companyRequestIdRef.current) {
+        const query = new URLSearchParams({ limit: "500" });
+        if (search) query.set("search", search);
+        if (cursor) query.set("cursor", cursor);
+
+        const payload = await apiFetch<{
+          items: CompanySummary[];
+          pagination?: { hasMore?: boolean; nextCursor?: string | null };
+        }>(`/companies?${query.toString()}`, { method: "GET" });
+        if (Array.isArray(payload.items)) items.push(...payload.items);
+
+        hasMore = payload.pagination?.hasMore === true;
+        const nextCursor = payload.pagination?.nextCursor ?? null;
+        if (hasMore && (!nextCursor || nextCursor === cursor)) {
+          throw new Error("A paginação de empresas retornou um cursor inválido.");
+        }
+        cursor = nextCursor;
+        pageCount += 1;
+        if (pageCount > 10_000) throw new Error("A lista de empresas excedeu o limite de páginas.");
+      }
+
+      if (requestId === companyRequestIdRef.current) setCompanies(items);
     } catch (error) {
       if (requestId === companyRequestIdRef.current) {
         setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar empresas.");
@@ -4468,6 +4525,60 @@ export default function HomePage() {
       if (requestId === companyRequestIdRef.current) setCompanyListLoading(false);
     }
   }, [user]);
+
+  React.useEffect(() => {
+    if (!user || !canViewContacts || managementModal !== "customer") return;
+
+    const requestId = customerCompanyOptionsRequestRef.current + 1;
+    customerCompanyOptionsRequestRef.current = requestId;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setCustomerCompanyOptionsLoading(true);
+        setCustomerCompanyOptionsError(null);
+        try {
+          const options: Array<Pick<CompanySummary, "id" | "name" | "tradeName" | "cnpj">> = [];
+          let cursor: string | null = null;
+          let hasMore = true;
+          let pageCount = 0;
+          const search = customerCompanySearch.trim();
+
+          while (hasMore && customerCompanyOptionsRequestRef.current === requestId) {
+            const query = new URLSearchParams({ limit: "500" });
+            if (search) query.set("search", search);
+            if (cursor) query.set("cursor", cursor);
+            const payload = await apiFetch<{
+              items: Array<Pick<CompanySummary, "id" | "name" | "tradeName" | "cnpj">>;
+              pagination?: { hasMore?: boolean; nextCursor?: string | null };
+            }>(`/companies/contact-options?${query.toString()}`, { method: "GET" });
+            if (Array.isArray(payload.items)) options.push(...payload.items);
+
+            hasMore = payload.pagination?.hasMore === true;
+            const nextCursor = payload.pagination?.nextCursor ?? null;
+            if (hasMore && (!nextCursor || nextCursor === cursor)) {
+              throw new Error("A busca de empresas retornou uma paginação inválida.");
+            }
+            cursor = nextCursor;
+            pageCount += 1;
+            if (pageCount > 10_000) throw new Error("A busca de empresas excedeu o limite de páginas.");
+          }
+
+          if (customerCompanyOptionsRequestRef.current === requestId) setCustomerCompanyOptions(options);
+        } catch (error) {
+          if (customerCompanyOptionsRequestRef.current === requestId) {
+            setCustomerCompanyOptionsError(error instanceof Error ? error.message : "Falha ao buscar empresas.");
+            setCustomerCompanyOptions([]);
+          }
+        } finally {
+          if (customerCompanyOptionsRequestRef.current === requestId) setCustomerCompanyOptionsLoading(false);
+        }
+      })();
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (customerCompanyOptionsRequestRef.current === requestId) customerCompanyOptionsRequestRef.current += 1;
+    };
+  }, [canViewContacts, customerCompanySearch, managementModal, user]);
 
   const refreshQuickReplies = React.useCallback(async () => {
     if (!user || !normalizePermissions(user.role, user.permissions)["quickReplies.view"]) return;
@@ -4551,7 +4662,7 @@ export default function HomePage() {
     if (activeWorkspace === "channels" && canViewChannels) requests.push(refreshInstances());
     if (activeWorkspace === "quickReplies" && canViewQuickReplies) requests.push(refreshQuickReplies());
     if (activeWorkspace === "contacts" && canViewContacts) requests.push(refreshCustomers({ search: searchQuery }));
-    if (activeWorkspace === "companies" && canViewContacts) requests.push(refreshCompanies({ search: searchQuery }));
+    if (activeWorkspace === "companies" && canViewCompanies) requests.push(refreshCompanies({ search: searchQuery }));
     if (activeWorkspace === "calendar") requests.push(refreshScheduledMessageOverview());
     if (activeWorkspace === "automations" && canViewAutomations) {
       requests.push(refreshAutomations());
@@ -4576,7 +4687,7 @@ export default function HomePage() {
     }
 
     await Promise.all(requests);
-  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshApiTokens, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshCustomers, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, searchQuery, selectedTicketId]);
+  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewCompanies, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshApiTokens, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshCustomers, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, searchQuery, selectedTicketId]);
 
   React.useEffect(() => {
     void refreshAuth();
@@ -4676,13 +4787,16 @@ export default function HomePage() {
       }
     }
 
-    if (activeWorkspace === "companies" && canViewContacts) {
+    if (activeWorkspace === "companies" && canViewCompanies) {
       void refreshCompanies({ search: searchQuery });
     }
-  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshDashboard, refreshInstances, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshTickets, searchQuery, user]);
+  }, [activeWorkspace, adminSection, canTransferTickets, canViewAutomations, canViewChannels, canViewCompanies, canViewContacts, canViewQuickReplies, canViewTeam, refreshAgents, refreshAutomationExecutions, refreshAutomations, refreshCompanies, refreshDashboard, refreshInstances, refreshQueues, refreshQuickReplies, refreshScheduledMessageOverview, refreshTickets, searchQuery, user]);
 
   React.useEffect(() => {
-    if (!user || (activeWorkspace !== "contacts" && activeWorkspace !== "companies") || !canViewContacts) {
+    if (!user
+      || (activeWorkspace !== "contacts" && activeWorkspace !== "companies")
+      || (activeWorkspace === "contacts" && !canViewContacts)
+      || (activeWorkspace === "companies" && !canViewCompanies)) {
       return;
     }
 
@@ -4692,7 +4806,7 @@ export default function HomePage() {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [activeWorkspace, canViewContacts, refreshCompanies, refreshCustomers, searchQuery, user]);
+  }, [activeWorkspace, canViewCompanies, canViewContacts, refreshCompanies, refreshCustomers, searchQuery, user]);
 
   React.useEffect(() => {
     if (!user || !canViewContacts || managementModal !== "conversation") {
@@ -7542,6 +7656,32 @@ export default function HomePage() {
     }
   }
 
+  async function handleDeleteCompany(companyId: string, companyName: string, crmLinked: boolean) {
+    if (!canManageCompanies) return false;
+
+    const confirmed = await openConfirmDialog({
+      title: "Excluir empresa",
+      description: crmLinked
+        ? `A empresa ${companyName} e seus vínculos serão removidos do ChatFlow. Os contatos e tickets serão preservados. O cadastro original no CRM não será excluído e poderá ser importado novamente em uma sincronização futura.`
+        : `A empresa ${companyName} e seus vínculos serão removidos do ChatFlow. Os contatos e tickets serão preservados.`,
+      confirmLabel: "Excluir empresa",
+      cancelLabel: "Cancelar",
+      tone: "danger",
+    });
+
+    if (!confirmed) return false;
+
+    try {
+      await apiFetch(`/companies/${companyId}`, { method: "DELETE" });
+      setPanelMessage("Empresa excluída.");
+      await refreshCompanies({ search: searchQuery });
+      return true;
+    } catch (error) {
+      setPanelMessage(error instanceof Error ? error.message : "Falha ao excluir empresa.");
+      return false;
+    }
+  }
+
   async function handleDeleteCustomer(customerId: string) {
     if (!canManageContacts) return;
 
@@ -9551,12 +9691,13 @@ export default function HomePage() {
         <CompaniesWorkspace
           companies={companies}
           loading={companyListLoading}
-          canManage={canManageContacts}
+          canManage={canManageCompanies}
           search={searchQuery}
           onSearchChange={setSearchQuery}
           onRefresh={() => void refreshCompanies({ search: searchQuery })}
           request={apiFetch}
           onSaved={setPanelMessage}
+          onDeleteCompany={handleDeleteCompany}
           onEditContact={(customerId) => {
             const customer = customers.find((item) => item.id === customerId);
             if (customer) {
@@ -10403,8 +10544,8 @@ export default function HomePage() {
                         <span>{selectedTicket.isGroup ? "Conversa compartilhada" : (selectedTicket.currentAgent?.name ?? "Aguardando atendente")}</span>
                       </div>
                     </div>
-                    {!selectedTicket.isGroup && selectedCustomer?.companyName ? (
-                      <div className="mt-0.5 truncate text-[12px] font-semibold text-slate-500">{selectedCustomer.companyName}</div>
+                    {!selectedTicket.isGroup && formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName) ? (
+                      <div className="mt-0.5 truncate text-[12px] font-semibold text-slate-500">{formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName)}</div>
                     ) : null}
                   </div>
                 </div>
@@ -11333,7 +11474,7 @@ export default function HomePage() {
                                   </button>
                                 ) : null}
                               </div>
-                              <div className="mt-1 text-sm font-semibold text-slate-800">{selectedCustomer?.companyName ?? "Sem empresa"}</div>
+                              <div className="mt-1 text-sm font-semibold text-slate-800">{formatCompanyIdentity(selectedCustomer?.company, selectedCustomer?.companyName) ?? "Sem empresa"}</div>
                             </div>
                           ) : null}
                           <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
@@ -12511,13 +12652,11 @@ export default function HomePage() {
                     />
                   </label>
                   <div className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-slate-100">
-                    {companies
-                      .filter((company) => {
-                        const query = customerCompanySearch.trim().toLocaleLowerCase("pt-BR");
-                        return !query || [company.name, company.tradeName ?? "", company.cnpj ?? ""].some((value) => value.toLocaleLowerCase("pt-BR").includes(query));
-                      })
-                      .slice(0, 30)
-                      .map((company) => {
+                    {customerCompanyOptionsLoading ? (
+                      <p className="px-3 py-4 text-sm text-slate-500">Buscando empresas...</p>
+                    ) : customerCompanyOptions.length ? (
+                      <>
+                        {(customerCompanySearch.trim() ? customerCompanyOptions : customerCompanyOptions.slice(0, 50)).map((company) => {
                         const checked = customerCompanyLinks.some((link) => link.id === company.id);
                         return (
                           <label key={company.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2.5 last:border-b-0 hover:bg-slate-50">
@@ -12551,12 +12690,15 @@ export default function HomePage() {
                             </span>
                           </label>
                         );
-                      })}
-                    {companies.length === 0 ? (
-                      <p className="px-3 py-4 text-sm text-slate-500">Nenhuma empresa cadastrada. Cadastre uma empresa na área Empresas.</p>
-                    ) : customerCompanySearch.trim() && companies.filter((company) => [company.name, company.tradeName ?? "", company.cnpj ?? ""].some((value) => value.toLocaleLowerCase("pt-BR").includes(customerCompanySearch.trim().toLocaleLowerCase("pt-BR")))).length === 0 ? (
+                        })}
+                        {!customerCompanySearch.trim() && customerCompanyOptions.length > 50 ? <p className="px-3 py-3 text-xs text-slate-500">Digite na busca para filtrar as {customerCompanyOptions.length} empresas.</p> : null}
+                      </>
+                    ) : customerCompanySearch.trim() ? (
                       <p className="px-3 py-4 text-sm text-slate-500">Nenhuma empresa corresponde à busca.</p>
-                    ) : null}
+                    ) : (
+                      <p className="px-3 py-4 text-sm text-slate-500">Nenhuma empresa cadastrada. Cadastre uma empresa na área Empresas.</p>
+                    )}
+                    {customerCompanyOptionsError ? <p role="alert" className="border-t border-rose-100 px-3 py-2 text-xs text-rose-700">{customerCompanyOptionsError}</p> : null}
                   </div>
                   {customerCompanyLinks.length ? (
                     <label className="mt-3 block text-sm font-medium text-slate-600">
@@ -13362,7 +13504,7 @@ export default function HomePage() {
                   {currentUser.permissions["quickReplies.view"] ? <RailButton icon={Zap} label="Respostas rápidas" expanded active={activeWorkspace === "quickReplies"} onClick={() => setActiveWorkspace("quickReplies")} /> : null}
                   {currentUser.permissions["api.view"] ? <RailButton icon={Code2} label="API" expanded active={activeWorkspace === "api"} onClick={() => setActiveWorkspace("api")} /> : null}
                   {currentUser.permissions["contacts.view"] ? <RailButton icon={Users} label="Contatos" expanded active={activeWorkspace === "contacts"} onClick={() => setActiveWorkspace("contacts")} /> : null}
-                  {currentUser.permissions["contacts.view"] ? <RailButton icon={Building2} label="Empresas" expanded active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
+                  {currentUser.permissions["companies.view"] ? <RailButton icon={Building2} label="Empresas" expanded active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
                   {currentUser.permissions["calendar.view"] ? <RailButton icon={Calendar} label="Agendamentos" expanded active={activeWorkspace === "calendar"} onClick={() => setActiveWorkspace("calendar")} /> : null}
                   {currentUser.permissions["automations.view"] ? <RailButton icon={Workflow} label="Automações" expanded active={activeWorkspace === "automations"} onClick={() => setActiveWorkspace("automations")} /> : null}
                 </div>
@@ -13383,7 +13525,7 @@ export default function HomePage() {
               {currentUser.permissions["quickReplies.view"] ? <RailButton icon={Zap} label="Respostas rápidas" expanded={showRail} active={activeWorkspace === "quickReplies"} onClick={() => setActiveWorkspace("quickReplies")} /> : null}
               {currentUser.permissions["api.view"] ? <RailButton icon={Code2} label="API" expanded={showRail} active={activeWorkspace === "api"} onClick={() => setActiveWorkspace("api")} /> : null}
               {currentUser.permissions["contacts.view"] ? <RailButton icon={Users} label="Contatos" expanded={showRail} active={activeWorkspace === "contacts"} onClick={() => setActiveWorkspace("contacts")} /> : null}
-              {currentUser.permissions["contacts.view"] ? <RailButton icon={Building2} label="Empresas" expanded={showRail} active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
+              {currentUser.permissions["companies.view"] ? <RailButton icon={Building2} label="Empresas" expanded={showRail} active={activeWorkspace === "companies"} onClick={() => setActiveWorkspace("companies")} /> : null}
               {currentUser.permissions["calendar.view"] ? <RailButton icon={Calendar} label="Agendamentos" expanded={showRail} active={activeWorkspace === "calendar"} onClick={() => setActiveWorkspace("calendar")} /> : null}
               {currentUser.permissions["automations.view"] ? <RailButton icon={Workflow} label="Automações" expanded={showRail} active={activeWorkspace === "automations"} onClick={() => setActiveWorkspace("automations")} /> : null}
             </div>
