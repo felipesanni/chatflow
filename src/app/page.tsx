@@ -4,6 +4,7 @@ import * as React from "react";
 import { io, type Socket } from "socket.io-client";
 import { PhotoProvider, PhotoView } from "react-photo-view";
 import { CompaniesWorkspace, CompanyCreateDialog, type CompanyContactOption, type CompanySummary } from "../components/companies-workspace";
+import { acceptTicketMessageResponse, createTicketMessageScope, filterTicketMessages } from "../lib/ticket-message-scope";
 import {
   Archive,
   ArrowRightLeft,
@@ -174,6 +175,7 @@ type TicketHistoryItem = {
 
 type MessageItem = {
   id: string;
+  ticketId: string;
   direction: "inbound" | "outbound" | "system";
   contentType: string;
   body: string | null;
@@ -196,6 +198,8 @@ type MessagePageResponse = {
     nextCursor: string | null;
   };
 };
+
+const EMPTY_MESSAGE_ITEMS: MessageItem[] = [];
 
 type MessageDeletedState = {
   isDeleted: boolean;
@@ -638,6 +642,7 @@ type DynamicFieldSuggestion = {
 
 type SearchScopeKey =
   | "tickets"
+  | "closedTickets"
   | "channels"
   | "quickReplies"
   | "apiReference"
@@ -2507,7 +2512,8 @@ export default function HomePage() {
 
   const [tickets, setTickets] = React.useState<TicketItem[]>([]);
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null);
-  const [messages, setMessages] = React.useState<MessageItem[]>([]);
+  const [messageState, setMessageState] = React.useState<{ ticketId: string | null; items: MessageItem[] }>({ ticketId: null, items: [] });
+  const messages = messageState.ticketId === selectedTicketId ? messageState.items : EMPTY_MESSAGE_ITEMS;
   const [instances, setInstances] = React.useState<InstanceItem[]>([]);
   const [agents, setAgents] = React.useState<AgentItem[]>([]);
   const [queues, setQueues] = React.useState<QueueItem[]>([]);
@@ -2595,21 +2601,9 @@ export default function HomePage() {
   const [replyToMessageId, setReplyToMessageId] = React.useState<string | null>(null);
   const [composerInternalNoteMode, setComposerInternalNoteMode] = React.useState(false);
   const [groupNameInput, setGroupNameInput] = React.useState("");
-  const [moduleSearchQueries, setModuleSearchQueries] = React.useState<Record<SearchScopeKey, string>>({
-    tickets: "",
-    channels: "",
-    quickReplies: "",
-    apiReference: "",
-    teamAgents: "",
-    teamQueues: "",
-    contacts: "",
-    companies: "",
-    calendar: "",
-    automationsRules: "",
-    automationsExecutions: "",
-    settingsInstances: "",
-    settingsAgents: "",
-    settingsQueues: "",
+  const [moduleSearch, setModuleSearch] = React.useState<{ scope: SearchScopeKey | null; value: string }>({
+    scope: "tickets",
+    value: "",
   });
   const [activeTab, setActiveTab] = React.useState<"atendendo" | "aguardando" | "grupos">("atendendo");
   const [activeWorkspace, setActiveWorkspace] = React.useState<WorkspaceKey>("tickets");
@@ -2672,10 +2666,9 @@ export default function HomePage() {
     ticketId: string;
     items: TicketItem[];
   } | null>(null);
-  const currentSearchScope = React.useMemo<SearchScopeKey>(() => {
-    if (activeWorkspace === "tickets" || activeWorkspace === "closedTickets") {
-      return "tickets";
-    }
+  const currentSearchScope = React.useMemo<SearchScopeKey | null>(() => {
+    if (activeWorkspace === "tickets") return "tickets";
+    if (activeWorkspace === "closedTickets") return "closedTickets";
 
     if (activeWorkspace === "channels") {
       return "channels";
@@ -2713,14 +2706,19 @@ export default function HomePage() {
       return "settingsInstances";
     }
 
-    return "tickets";
+    return null;
   }, [activeWorkspace, adminSection, automationView]);
-  const searchQuery = moduleSearchQueries[currentSearchScope] ?? "";
+  const searchQuery = moduleSearch.scope === currentSearchScope ? moduleSearch.value : "";
+  React.useLayoutEffect(() => {
+    setModuleSearch((current) => current.scope === currentSearchScope
+      ? current
+      : { scope: currentSearchScope, value: "" });
+  }, [currentSearchScope]);
   const setSearchQuery = React.useCallback((value: string) => {
-    setModuleSearchQueries((current) => (
-      current[currentSearchScope] === value
+    setModuleSearch((current) => (
+      current.scope === currentSearchScope && current.value === value
         ? current
-        : { ...current, [currentSearchScope]: value }
+        : { scope: currentSearchScope, value }
     ));
   }, [currentSearchScope]);
   const [forwardMessageId, setForwardMessageId] = React.useState<string | null>(null);
@@ -2863,6 +2861,7 @@ export default function HomePage() {
   const [customerCompanySearch, setCustomerCompanySearch] = React.useState("");
   const socketRef = React.useRef<Socket | null>(null);
   const selectedTicketIdRef = React.useRef<string | null>(null);
+  const ticketMessageScopeRef = React.useRef(createTicketMessageScope(null));
   const selectedTicketAttributionRefreshRef = React.useRef<{
     ticketId: string;
     refresh: () => void;
@@ -4349,27 +4348,37 @@ export default function HomePage() {
 
   const refreshMessages = React.useCallback(async (ticketId: string, options?: { silent?: boolean }) => {
     if (!user) return;
+    const scope = ticketMessageScopeRef.current;
+    if (scope.ticketId !== ticketId) return;
+    const requestId = ++scope.nextRequest;
     if (!options?.silent) {
+      scope.loadingRequest = requestId;
       setMessageLoading(true);
     }
     try {
       const query = new URLSearchParams({ limit: String(MESSAGE_PAGE_SIZE) });
       const payload = await apiFetch<MessagePageResponse>(`/tickets/${ticketId}/messages?${query.toString()}`, { method: "GET" });
-      const incomingItems = payload.items ?? [];
+      if (!acceptTicketMessageResponse(ticketMessageScopeRef.current, scope, requestId, "messages")) return;
+      const incomingItems = filterTicketMessages(payload.items ?? [], ticketId);
 
       if (options?.silent) {
-        setMessages((current) => mergeMessageItems(current, incomingItems));
+        setMessageState((current) => ({
+          ticketId,
+          items: mergeMessageItems(current.ticketId === ticketId ? current.items : [], incomingItems),
+        }));
         setMessageHasMore((current) => current || Boolean(payload.pagination?.hasMore));
         setMessageBeforeCursor((current) => current ?? payload.pagination?.nextCursor ?? null);
       } else {
-        setMessages(incomingItems);
+        setMessageState({ ticketId, items: incomingItems });
         setMessageHasMore(Boolean(payload.pagination?.hasMore));
         setMessageBeforeCursor(payload.pagination?.nextCursor ?? null);
       }
     } catch (error) {
-      setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens.");
+      if (ticketMessageScopeRef.current === scope) {
+        setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens.");
+      }
     } finally {
-      if (!options?.silent) {
+      if (ticketMessageScopeRef.current === scope && !options?.silent && scope.loadingRequest === requestId) {
         setMessageLoading(false);
       }
     }
@@ -4377,6 +4386,8 @@ export default function HomePage() {
 
   const loadOlderMessages = React.useCallback(async () => {
     if (!user || !selectedTicketId || !messageHasMore || !messageBeforeCursor || messageOlderLoading) return;
+    const scope = ticketMessageScopeRef.current;
+    if (scope.ticketId !== selectedTicketId) return;
 
     const viewport = messagesViewportRef.current;
     if (viewport) {
@@ -4393,25 +4404,38 @@ export default function HomePage() {
         cursor: messageBeforeCursor,
       });
       const payload = await apiFetch<MessagePageResponse>(`/tickets/${selectedTicketId}/messages?${query.toString()}`, { method: "GET" });
-      setMessages((current) => mergeMessageItems(current, payload.items ?? []));
+      if (ticketMessageScopeRef.current !== scope) return;
+      const incomingItems = filterTicketMessages(payload.items ?? [], selectedTicketId);
+      setMessageState((current) => ({
+        ticketId: selectedTicketId,
+        items: mergeMessageItems(current.ticketId === selectedTicketId ? current.items : [], incomingItems),
+      }));
       setMessageHasMore(Boolean(payload.pagination?.hasMore));
       setMessageBeforeCursor(payload.pagination?.nextCursor ?? null);
     } catch (error) {
-      pendingMessagePrependRef.current = null;
-      setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens anteriores.");
+      if (ticketMessageScopeRef.current === scope) {
+        pendingMessagePrependRef.current = null;
+        setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens anteriores.");
+      }
     } finally {
-      setMessageOlderLoading(false);
+      if (ticketMessageScopeRef.current === scope) setMessageOlderLoading(false);
     }
   }, [messageBeforeCursor, messageHasMore, messageOlderLoading, selectedTicketId, user]);
 
   const refreshScheduledMessages = React.useCallback(async (ticketId: string) => {
     if (!user) return;
+    const scope = ticketMessageScopeRef.current;
+    if (scope.ticketId !== ticketId) return;
+    const requestId = ++scope.scheduledRequest;
 
     try {
       const payload = await apiFetch<{ items: ScheduledMessageItem[] }>(`/tickets/${ticketId}/scheduled-messages`, { method: "GET" });
-      setScheduledMessages(payload.items);
+      if (!acceptTicketMessageResponse(ticketMessageScopeRef.current, scope, requestId, "scheduled")) return;
+      setScheduledMessages(filterTicketMessages(payload.items ?? [], ticketId));
     } catch (error) {
-      setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens agendadas.");
+      if (ticketMessageScopeRef.current === scope) {
+        setPanelMessage(error instanceof Error ? error.message : "Falha ao carregar mensagens agendadas.");
+      }
     }
   }, [user]);
 
@@ -4746,7 +4770,7 @@ export default function HomePage() {
       customerRequestIdRef.current += 1;
       customerSearchRef.current = "";
       setTickets([]);
-      setMessages([]);
+      setMessageState({ ticketId: null, items: [] });
       setMessageHasMore(false);
       setMessageBeforeCursor(null);
       setMessageOlderLoading(false);
@@ -4880,30 +4904,26 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, [canViewContacts, forwardSearch, refreshCustomers, showForwardModal, user]);
 
-  React.useEffect(() => {
-    if (!selectedTicketId || !user) {
-      setMessages([]);
-      setMessageHasMore(false);
-      setMessageBeforeCursor(null);
-      setMessageOlderLoading(false);
-      pendingMessagePrependRef.current = null;
-      return;
-    }
-
+  React.useLayoutEffect(() => {
+    selectedTicketIdRef.current = selectedTicketId;
+    ticketMessageScopeRef.current = createTicketMessageScope(user ? selectedTicketId : null);
+    setMessageState({ ticketId: user ? selectedTicketId : null, items: [] });
+    setMessageLoading(Boolean(selectedTicketId && user));
     setMessageHasMore(false);
     setMessageBeforeCursor(null);
     setMessageOlderLoading(false);
+    setScheduledMessages([]);
     pendingMessagePrependRef.current = null;
     shouldStickMessagesToBottomRef.current = true;
+  }, [selectedTicketId, user?.id]);
+
+  React.useEffect(() => {
+    if (!selectedTicketId || !user) return;
     void refreshMessages(selectedTicketId);
   }, [refreshMessages, selectedTicketId, user]);
 
   React.useEffect(() => {
-    if (!selectedTicketId || !user) {
-      setScheduledMessages([]);
-      return;
-    }
-
+    if (!selectedTicketId || !user) return;
     void refreshScheduledMessages(selectedTicketId);
   }, [refreshScheduledMessages, selectedTicketId, user]);
 
@@ -5105,7 +5125,7 @@ export default function HomePage() {
 
     const refreshForTicket = (payload?: { ticketId?: string }) => {
       void refreshTickets();
-      const ticketIdToRefresh = payload?.ticketId ?? selectedTicketId;
+      const ticketIdToRefresh = payload?.ticketId ?? selectedTicketIdRef.current;
       if (ticketIdToRefresh) {
         void refreshMessages(ticketIdToRefresh, { silent: true });
         void refreshScheduledMessages(ticketIdToRefresh);
@@ -5151,7 +5171,7 @@ export default function HomePage() {
         : null;
 
       const refreshedTickets = await refreshTickets();
-      const ticketIdToRefresh = payload?.ticketId ?? selectedTicketId;
+      const ticketIdToRefresh = payload?.ticketId ?? selectedTicketIdRef.current;
       if (ticketIdToRefresh) {
         void refreshMessages(ticketIdToRefresh, { silent: true });
         void refreshScheduledMessages(ticketIdToRefresh);
@@ -5425,7 +5445,7 @@ export default function HomePage() {
       socket.disconnect();
       socketRef.current = null;
     };
-    }, [browserNotificationsEnabled, browserPushEnabled, openNudgeDialogForTicket, openTicketFromNotification, openTransferDialogForTicket, refreshAgents, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, selectedTicketId, user]);
+    }, [browserNotificationsEnabled, browserPushEnabled, openNudgeDialogForTicket, openTicketFromNotification, openTransferDialogForTicket, refreshAgents, refreshDashboard, refreshInstances, refreshMessages, refreshQueues, refreshScheduledMessageOverview, refreshScheduledMessages, refreshTickets, user]);
 
   React.useEffect(() => {
     if (!user) return;
@@ -6799,7 +6819,7 @@ export default function HomePage() {
         method: "POST",
       });
       setSelectedTicketId(null);
-      setMessages([]);
+      setMessageState({ ticketId: null, items: [] });
       setShowTicketDetails(false);
       await refreshTickets();
       setPanelMessage("Ticket apagado.");
@@ -8346,10 +8366,6 @@ export default function HomePage() {
 
     setMobileTicketView("list");
   }, [isMobileViewport, mobileTicketView, selectedTicketId]);
-
-  React.useEffect(() => {
-    selectedTicketIdRef.current = selectedTicketId;
-  }, [selectedTicketId]);
 
   React.useEffect(() => {
     activeWorkspaceRef.current = activeWorkspace;
