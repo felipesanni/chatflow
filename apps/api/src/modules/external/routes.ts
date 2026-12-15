@@ -4,6 +4,10 @@ import type { FastifyPluginAsync } from 'fastify';
 import { Prisma } from '@prisma/client';
 import { apiTokenCanAccessTarget, apiTokenCanAccessTicket, buildApiTokenTicketScopeWhere, requireApiAccessToken } from '../../lib/api-token-auth.js';
 import { deliverOutboundMessage } from '../../lib/outbound-messages.js';
+import { loadEnv } from '../../config/env.js';
+import { decryptSecret } from '../../lib/secrets.js';
+import { readTicketAttachment, TicketAttachmentError } from '../../lib/ticket-attachment-reader.js';
+import { isGroupTicketHiddenForViewer } from '../../lib/group-ticket-visibility.js';
 import { decodeTimestampCursor, encodeTimestampCursor } from '../../lib/timestamp-cursor.js';
 import {
   CustomerPhoneIdentityConflictError,
@@ -363,9 +367,6 @@ function serializeExternalMessage(message: any) {
             fileName: attachment.fileName,
             mimeType: attachment.mimeType,
             sizeBytes: normalizeSizeBytes(attachment.sizeBytes),
-            storage: attachment.storage,
-            storageKey: attachment.storageKey,
-            publicUrl: attachment.publicUrl,
             createdAt: attachment.createdAt,
           })),
         }
@@ -376,15 +377,77 @@ function serializeExternalMessage(message: any) {
       fileName: attachment.fileName,
       mimeType: attachment.mimeType,
       sizeBytes: normalizeSizeBytes(attachment.sizeBytes),
-      storage: attachment.storage,
-      storageKey: attachment.storageKey,
-      publicUrl: attachment.publicUrl,
       createdAt: attachment.createdAt,
     })),
   };
 }
 
 export const externalRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/external/tickets/:ticketId/attachments/:attachmentId', async (request, reply) => {
+    const accessToken = await requireApiAccessToken(app, request, reply, 'read');
+    if (!accessToken) return;
+    const params = z.object({ ticketId: z.string().uuid(), attachmentId: z.string().uuid() }).parse(request.params);
+    const attachment = await app.prisma.attachment.findFirst({
+      where: { id: params.attachmentId, message: { ticketId: params.ticketId } },
+      include: {
+        message: {
+          select: {
+            externalMessageId: true, direction: true, rawPayload: true,
+            ticket: {
+              select: {
+                currentAgentId: true, currentQueueId: true, whatsappInstanceId: true,
+                status: true, externalChatId: true, isGroup: true,
+                hiddenForUsers: { select: { userId: true } },
+                whatsappInstance: { select: { baseUrl: true, evolutionInstanceName: true, apiKeyEncrypted: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!attachment) {
+      return reply.code(404).send({ code: 'attachment_not_found', message: 'Anexo não encontrado neste ticket.' });
+    }
+    const ticket = attachment.message.ticket;
+    const owner = accessToken.createdByUser;
+    const groupDenied = ticket.isGroup && accessToken.oauthUserPermissions && (
+      !accessToken.oauthUserPermissions['tickets.groups'] || !owner ||
+      isGroupTicketHiddenForViewer(ticket, { id: owner.id, role: owner.role })
+    );
+    if (!apiTokenCanAccessTicket(accessToken, ticket) || groupDenied ||
+      (ticket.status === 'closed' && accessToken.oauthUserPermissions && !accessToken.oauthUserPermissions['tickets.closedView'])) {
+      return reply.code(403).send({ code: 'attachment_forbidden', message: 'Este token não possui acesso ao ticket ou à instância.' });
+    }
+    try {
+      const instance = ticket.whatsappInstance;
+      const result = await readTicketAttachment(attachment, {
+        externalMessageId: attachment.message.externalMessageId,
+        direction: attachment.message.direction,
+        rawPayload: attachment.message.rawPayload,
+        ticket: {
+          externalChatId: ticket.externalChatId,
+          whatsappInstance: {
+            baseUrl: instance.baseUrl,
+            evolutionInstanceName: instance.evolutionInstanceName,
+            apiKey: decryptSecret(instance.apiKeyEncrypted, loadEnv().SESSION_SECRET),
+          },
+        },
+      });
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('X-Chatflow-Attachment-Name', Buffer.from(result.fileName, 'utf8').toString('base64url'))
+        .type(result.mimeType)
+        .send(result.bytes);
+    } catch (error) {
+      if (error instanceof TicketAttachmentError) {
+        return reply.code(error.status).send({ code: error.code, message: error.message });
+      }
+      request.log.error({ code: 'attachment_read_failed' }, 'Falha ao recuperar anexo do ticket.');
+      return reply.code(503).send({ code: 'attachment_provider_unavailable', message: 'A integração de mídia está indisponível. Tente novamente.' });
+    }
+  });
+
   app.get('/external/tickets', async (request, reply) => {
     const accessToken = await requireApiAccessToken(app, request, reply);
     if (!accessToken) return;

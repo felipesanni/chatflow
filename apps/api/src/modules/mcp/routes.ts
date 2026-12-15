@@ -50,6 +50,42 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
     const canUsePermission = (permission: PermissionKey) => !accessToken.oauthUserPermissions || accessToken.oauthUserPermissions[permission];
 
     if (canUsePermission('tickets.view')) {
+    server.registerTool('get_ticket_attachment', {
+      title: 'Ler anexo de ticket',
+      description: 'Recupera o arquivo do anexo pela integração do ChatFlow. Somente leitura, até 12 MiB, respeitando o escopo do token.',
+      inputSchema: { ticketId: z.string().uuid(), attachmentId: z.string().uuid() },
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    }, async ({ ticketId, attachmentId }) => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/external/tickets/${ticketId}/attachments/${attachmentId}`,
+        headers: { authorization },
+      });
+      if (response.statusCode >= 400) {
+        let error: unknown;
+        try { error = response.json(); } catch { error = { code: 'attachment_unavailable', message: 'Falha ao recuperar o anexo.' }; }
+        return jsonToolResult(response.statusCode, error);
+      }
+      const mimeType = String(response.headers['content-type'] ?? '').split(';')[0];
+      const encodedName = response.headers['x-chatflow-attachment-name'];
+      if (typeof encodedName !== 'string' || !mimeType) {
+        return jsonToolResult(502, { code: 'attachment_invalid', message: 'Resposta de anexo inválida.' });
+      }
+      const bytes = response.rawPayload;
+      const fileName = Buffer.from(encodedName, 'base64url').toString('utf8');
+      const metadata = { ticketId, attachmentId, fileName, mimeType, sizeBytes: bytes.length };
+      const data = bytes.toString('base64');
+      const file = mimeType.startsWith('image/')
+        ? { type: 'image' as const, mimeType, data }
+        : mimeType.startsWith('audio/')
+          ? { type: 'audio' as const, mimeType, data }
+          : { type: 'resource' as const, resource: {
+              uri: `chatflow://tickets/${ticketId}/attachments/${attachmentId}`,
+              mimeType, blob: data,
+            } };
+      return { content: [{ type: 'text' as const, text: JSON.stringify(metadata) }, file] };
+    });
+
     server.registerTool('list_tickets', {
       title: 'Listar tickets',
       description: 'Lista tickets acessíveis ao token, com filtros de status, contato, fila, agente e instância.',

@@ -21,7 +21,7 @@ function externalPermissionRequired(request: FastifyRequest): PermissionKey | nu
   const externalPath = pathname.replace(/^\/api\/external/, '');
   const method = request.method.toUpperCase();
 
-  if (method === 'GET' && (/^\/tickets(?:\/[^/]+\/messages)?$/.test(externalPath) || externalPath === '/messages')) {
+  if (method === 'GET' && (/^\/tickets(?:\/[^/]+\/messages|\/[^/]+\/attachments\/[^/]+)?$/.test(externalPath) || externalPath === '/messages')) {
     return 'tickets.view';
   }
   if (method === 'GET' && externalPath === '/customers') return 'contacts.view';
