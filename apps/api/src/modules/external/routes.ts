@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { apiTokenCanAccessTarget, apiTokenCanAccessTicket, buildApiTokenTicketScopeWhere, requireApiAccessToken } from '../../lib/api-token-auth.js';
+import { apiTokenCanAccessTarget, apiTokenCanAccessTicket, buildApiTokenTicketScopeWhere, requireApiAccessToken, requireApiAccessTokenForDownloadGrant } from '../../lib/api-token-auth.js';
 import { deliverOutboundMessage } from '../../lib/outbound-messages.js';
 import { loadEnv } from '../../config/env.js';
 import { decryptSecret } from '../../lib/secrets.js';
-import { readTicketAttachment, TicketAttachmentError } from '../../lib/ticket-attachment-reader.js';
+import { MAX_TICKET_ATTACHMENT_BYTES, readTicketAttachment, TicketAttachmentError } from '../../lib/ticket-attachment-reader.js';
+import {
+  ATTACHMENT_DOWNLOAD_TTL_SECONDS, createAttachmentDownloadGrant, readAttachmentDownloadGrant,
+  isOggAttachment, parseAttachmentByteRange, attachmentDownloadPath,
+} from '../../lib/ticket-attachment-download.js';
+import { resolveApiPublicBaseUrl } from '../../lib/mcp-oauth.js';
 import { isGroupTicketHiddenForViewer } from '../../lib/group-ticket-visibility.js';
 import { decodeTimestampCursor, encodeTimestampCursor } from '../../lib/timestamp-cursor.js';
 import {
@@ -382,11 +387,13 @@ function serializeExternalMessage(message: any) {
   };
 }
 
-export const externalRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/external/tickets/:ticketId/attachments/:attachmentId', async (request, reply) => {
-    const accessToken = await requireApiAccessToken(app, request, reply, 'read');
-    if (!accessToken) return;
-    const params = z.object({ ticketId: z.string().uuid(), attachmentId: z.string().uuid() }).parse(request.params);
+type ReadAccessToken = NonNullable<Awaited<ReturnType<typeof requireApiAccessToken>>>;
+const attachmentParamsSchema = z.object({ ticketId: z.string().uuid(), attachmentId: z.string().uuid() });
+
+async function findReadableTicketAttachment(
+  app: FastifyInstance, reply: FastifyReply, accessToken: ReadAccessToken,
+  params: z.infer<typeof attachmentParamsSchema>,
+) {
     const attachment = await app.prisma.attachment.findFirst({
       where: { id: params.attachmentId, message: { ticketId: params.ticketId } },
       include: {
@@ -406,7 +413,8 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
       },
     });
     if (!attachment) {
-      return reply.code(404).send({ code: 'attachment_not_found', message: 'Anexo não encontrado neste ticket.' });
+      reply.code(404).send({ code: 'attachment_not_found', message: 'Anexo não encontrado neste ticket.' });
+      return null;
     }
     const ticket = attachment.message.ticket;
     const owner = accessToken.createdByUser;
@@ -416,8 +424,20 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!apiTokenCanAccessTicket(accessToken, ticket) || groupDenied ||
       (ticket.status === 'closed' && accessToken.oauthUserPermissions && !accessToken.oauthUserPermissions['tickets.closedView'])) {
-      return reply.code(403).send({ code: 'attachment_forbidden', message: 'Este token não possui acesso ao ticket ou à instância.' });
+      reply.code(403).send({ code: 'attachment_forbidden', message: 'Este token não possui acesso ao ticket ou à instância.' });
+      return null;
     }
+    return attachment;
+}
+
+export const externalRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/external/tickets/:ticketId/attachments/:attachmentId', async (request, reply) => {
+    const accessToken = await requireApiAccessToken(app, request, reply, 'read');
+    if (!accessToken) return;
+    const params = attachmentParamsSchema.parse(request.params);
+    const attachment = await findReadableTicketAttachment(app, reply, accessToken, params);
+    if (!attachment) return;
+    const ticket = attachment.message.ticket;
     try {
       const instance = ticket.whatsappInstance;
       const result = await readTicketAttachment(attachment, {
@@ -444,6 +464,79 @@ export const externalRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(error.status).send({ code: error.code, message: error.message });
       }
       request.log.error({ code: 'attachment_read_failed' }, 'Falha ao recuperar anexo do ticket.');
+      return reply.code(503).send({ code: 'attachment_provider_unavailable', message: 'A integração de mídia está indisponível. Tente novamente.' });
+    }
+  });
+
+  app.get('/external/tickets/:ticketId/attachments/:attachmentId/download-url', async (request, reply) => {
+    const accessToken = await requireApiAccessToken(app, request, reply, 'read');
+    if (!accessToken) return;
+    const params = attachmentParamsSchema.parse(request.params);
+    const attachment = await findReadableTicketAttachment(app, reply, accessToken, params);
+    if (!attachment) return;
+    if (!isOggAttachment(attachment.mimeType)) {
+      return reply.code(415).send({ code: 'attachment_type_unsupported', message: 'O link temporário está disponível para áudio OGG/Opus.' });
+    }
+    if (attachment.sizeBytes !== null && attachment.sizeBytes > MAX_TICKET_ATTACHMENT_BYTES) {
+      return reply.code(413).send({ code: 'attachment_too_large', message: 'O anexo excede o limite de 12 MiB.' });
+    }
+    const env = loadEnv();
+    const base = resolveApiPublicBaseUrl(env);
+    if (env.NODE_ENV === 'production' && new URL(base).protocol !== 'https:') {
+      return reply.code(503).send({ code: 'download_url_unavailable', message: 'Configure API_PUBLIC_URL com HTTPS para emitir links de áudio.' });
+    }
+    const grant = createAttachmentDownloadGrant({ ...params, tokenId: accessToken.id }, env.SESSION_SECRET);
+    return reply.header('Cache-Control', 'private, no-store').header('Referrer-Policy', 'no-referrer').send({
+      ...params, fileName: attachment.fileName ?? 'audio.ogg', mimeType: 'audio/ogg',
+      url: `${base}${attachmentDownloadPath(grant.value)}`,
+      expiresAt: new Date(grant.expiresAt).toISOString(), expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+    });
+  });
+
+  app.get('/external/attachment-downloads/:partOne/:partTwo', { logLevel: 'silent' }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store').header('Referrer-Policy', 'no-referrer')
+      .header('X-Content-Type-Options', 'nosniff');
+    const { partOne, partTwo } = z.object({ partOne: z.string(), partTwo: z.string() }).parse(request.params);
+    const value = partOne + partTwo;
+    const env = loadEnv();
+    const grant = readAttachmentDownloadGrant(value, env.SESSION_SECRET);
+    if (!grant) return reply.code(403).send({ code: 'download_invalid', message: 'Link de download inválido.' });
+    if (grant.expired) return reply.code(410).send({ code: 'download_expired', message: 'Link expirado. Solicite um novo link pelo MCP.' });
+    const accessToken = await requireApiAccessTokenForDownloadGrant(app, request, reply, grant.tokenId);
+    if (!accessToken) return;
+    const attachment = await findReadableTicketAttachment(app, reply, accessToken, grant);
+    if (!attachment) return;
+    if (!isOggAttachment(attachment.mimeType)) {
+      return reply.code(415).send({ code: 'attachment_type_unsupported', message: 'O anexo não é um áudio OGG/Opus.' });
+    }
+    try {
+      const ticket = attachment.message.ticket;
+      const instance = ticket.whatsappInstance;
+      const result = await readTicketAttachment(attachment, {
+        externalMessageId: attachment.message.externalMessageId, direction: attachment.message.direction,
+        rawPayload: attachment.message.rawPayload,
+        ticket: { externalChatId: ticket.externalChatId, whatsappInstance: {
+          baseUrl: instance.baseUrl, evolutionInstanceName: instance.evolutionInstanceName,
+          apiKey: decryptSecret(instance.apiKeyEncrypted, env.SESSION_SECRET),
+        } },
+      });
+      if (result.mimeType !== 'audio/ogg') {
+        return reply.code(415).send({ code: 'attachment_type_unsupported', message: 'O anexo não é um áudio OGG/Opus.' });
+      }
+      const range = parseAttachmentByteRange(request.headers.range, result.sizeBytes);
+      if (range === false) {
+        return reply.header('Content-Range', `bytes */${result.sizeBytes}`).code(416).send();
+      }
+      const encodedName = encodeURIComponent(result.fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+      reply.header('Content-Disposition', `inline; filename="audio.ogg"; filename*=UTF-8''${encodedName}`)
+        .header('Accept-Ranges', 'bytes').type('audio/ogg; codecs=opus');
+      if (range) {
+        reply.code(206).header('Content-Range', `bytes ${range.start}-${range.end}/${result.sizeBytes}`);
+        return reply.send(result.bytes.subarray(range.start, range.end + 1));
+      }
+      return reply.send(result.bytes);
+    } catch (error) {
+      if (error instanceof TicketAttachmentError) return reply.code(error.status).send({ code: error.code, message: error.message });
       return reply.code(503).send({ code: 'attachment_provider_unavailable', message: 'A integração de mídia está indisponível. Tente novamente.' });
     }
   });

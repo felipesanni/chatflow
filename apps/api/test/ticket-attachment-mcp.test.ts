@@ -8,16 +8,19 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.SESSION_SECRET ??= 'test-session-secret';
 process.env.WEB_APP_URL ??= 'https://web.example.test';
+process.env.API_PUBLIC_URL = 'https://api.example.test';
 
 const { mcpRoutes } = await import('../src/modules/mcp/routes.js');
 const { externalRoutes } = await import('../src/modules/external/routes.js');
 const { encryptSecret } = await import('../src/lib/secrets.js');
+const { createAttachmentDownloadGrant, readAttachmentDownloadGrant, ATTACHMENT_DOWNLOAD_TTL_SECONDS } = await import('../src/lib/ticket-attachment-download.js');
 
 const ticketId = '10000000-0000-4000-8000-000000000001';
 const otherTicketId = '10000000-0000-4000-8000-000000000002';
 const instanceId = '20000000-0000-4000-8000-000000000001';
 const otherInstanceId = '20000000-0000-4000-8000-000000000002';
 const attachmentId = '30000000-0000-4000-8000-000000000001';
+const tokenId = '40000000-0000-4000-8000-000000000001';
 
 function parseRpc(body: string) {
   const data = body.split('\n').find((line) => line.startsWith('data: '));
@@ -31,7 +34,7 @@ test('MCP read token returns real attachment bytes and enforces ticket and insta
   let mimeType = 'audio/ogg';
   let requestedProvider = 0;
   const token = {
-    id: 'token', isActive: true, expiresAt: null, accessMode: 'read', authType: 'api_key',
+    id: tokenId, isActive: true, expiresAt: null, accessMode: 'read', authType: 'api_key',
     canMergeTickets: false, allowedQueueIds: [], allowedAgentIds: [], allowedInstanceIds: [instanceId],
   };
   const ticket = {
@@ -43,7 +46,7 @@ test('MCP read token returns real attachment bytes and enforces ticket and insta
     },
   };
   app.decorate('prisma', {
-    apiAccessToken: { findUnique: async ({ where }: any) => where.tokenHash ? token : null, update: async () => ({}) },
+    apiAccessToken: { findUnique: async ({ where }: any) => where.tokenHash || where.id === tokenId ? token : null, update: async () => ({}) },
     attachment: { findFirst: async ({ where }: any) => {
       if (where.id !== attachmentId || ![ticketId, otherTicketId].includes(where.message.ticketId)) return null;
       return {
@@ -105,8 +108,55 @@ test('MCP read token returns real attachment bytes and enforces ticket and insta
     assert.equal(requestedProvider, before);
     const unauthenticated = await app.inject({ method: 'GET', url: `/api/external/tickets/${ticketId}/attachments/${attachmentId}` });
     assert.equal(unauthenticated.statusCode, 401);
+
+    fixtureName = 'audio.ogg';
+    mimeType = 'audio/ogg';
+    const linkResult = await rpc('tools/call', { name: 'get_ticket_attachment', arguments: { ticketId, attachmentId, delivery: 'url' } });
+    const link = JSON.parse(linkResult.result.content[0].text);
+    assert.equal(link.expiresInSeconds, ATTACHMENT_DOWNLOAD_TTL_SECONDS);
+    assert.equal(new URL(link.url).origin, 'https://api.example.test');
+    assert.equal(JSON.stringify(link).includes('provider-secret'), false);
+    assert.equal(JSON.stringify(link).includes('read-only-token'), false);
+    const path = new URL(link.url).pathname;
+    const expected = await readFile(new URL('./fixtures/attachments/audio.ogg', import.meta.url));
+    const download = await app.inject({ method: 'GET', url: path });
+    assert.equal(download.statusCode, 200);
+    assert.match(String(download.headers['content-type']), /^audio\/ogg/);
+    assert.match(String(download.headers['cache-control']), /no-store/);
+    assert.deepEqual(download.rawPayload, expected);
+    const partial = await app.inject({ method: 'GET', url: path, headers: { range: 'bytes=0-15' } });
+    assert.equal(partial.statusCode, 206);
+    assert.deepEqual(partial.rawPayload, expected.subarray(0, 16));
+    assert.equal((await app.inject({ method: 'GET', url: path, headers: { range: 'bytes=999999-' } })).statusCode, 416);
+    assert.equal((await app.inject({ method: 'GET', url: path.slice(0, -2) + '!!' })).statusCode, 403);
+    const expired = createAttachmentDownloadGrant({ ticketId, attachmentId, tokenId }, process.env.SESSION_SECRET!, 1000);
+    const expiredPath = `/api/external/attachment-downloads/${expired.value.slice(0, 56)}/${expired.value.slice(56)}`;
+    assert.equal((await app.inject({ method: 'GET', url: expiredPath })).statusCode, 410);
+    const wrongTicket = await rpc('tools/call', {
+      name: 'get_ticket_attachment', arguments: { ticketId, attachmentId: '30000000-0000-4000-8000-000000000099', delivery: 'url' },
+    });
+    assert.equal(JSON.parse(wrongTicket.result.content[0].text).code, 'attachment_not_found');
+    token.isActive = false;
+    assert.equal((await app.inject({ method: 'GET', url: path })).statusCode, 401);
+    token.isActive = true;
+    token.allowedInstanceIds = [otherInstanceId];
+    assert.equal((await app.inject({ method: 'GET', url: path })).statusCode, 403);
+    token.allowedInstanceIds = [instanceId];
+    const forbiddenLink = await rpc('tools/call', { name: 'get_ticket_attachment', arguments: { ticketId: otherTicketId, attachmentId, delivery: 'url' } });
+    assert.equal(JSON.parse(forbiddenLink.result.content[0].text).code, 'attachment_forbidden');
+    mimeType = 'image/jpeg';
+    const unsupported = await rpc('tools/call', { name: 'get_ticket_attachment', arguments: { ticketId, attachmentId, delivery: 'url' } });
+    assert.equal(JSON.parse(unsupported.result.content[0].text).code, 'attachment_type_unsupported');
   } finally {
     globalThis.fetch = originalFetch;
     await app.close();
   }
+});
+
+test('download grants expire and cannot be altered or decrypted with another secret', () => {
+  const grant = createAttachmentDownloadGrant({ ticketId, attachmentId, tokenId }, 'secret', 1000);
+  assert.equal(readAttachmentDownloadGrant(grant.value, 'secret', 1001)?.expired, false);
+  assert.equal(readAttachmentDownloadGrant(grant.value, 'secret', grant.expiresAt)?.expired, true);
+  assert.equal(readAttachmentDownloadGrant(grant.value, 'different-secret'), null);
+  assert.equal(readAttachmentDownloadGrant(grant.value + 'x', 'secret'), null);
 });

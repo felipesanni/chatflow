@@ -52,10 +52,15 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
     if (canUsePermission('tickets.view')) {
     server.registerTool('get_ticket_attachment', {
       title: 'Ler anexo de ticket',
-      description: 'Recupera o arquivo do anexo pela integração do ChatFlow. Somente leitura, até 12 MiB, respeitando o escopo do token.',
-      inputSchema: { ticketId: z.string().uuid(), attachmentId: z.string().uuid() },
+      description: 'Recupera o anexo pela integração do ChatFlow. Para reproduzir ou baixar áudio OGG/Opus, use delivery=url para obter um link temporário. Somente leitura, até 12 MiB.',
+      inputSchema: {
+        ticketId: z.string().uuid(), attachmentId: z.string().uuid(),
+        delivery: z.enum(['inline', 'url']).optional().describe('Use url para um link temporário de áudio OGG/Opus. Por padrão retorna o arquivo incorporado e, para OGG, também o link.'),
+      },
       annotations: { readOnlyHint: true, destructiveHint: false },
-    }, async ({ ticketId, attachmentId }) => {
+    }, async ({ ticketId, attachmentId, delivery }) => {
+      const getDownloadUrl = () => callExternal('GET', `tickets/${ticketId}/attachments/${attachmentId}/download-url`);
+      if (delivery === 'url') return getDownloadUrl();
       const response = await app.inject({
         method: 'GET',
         url: `/api/external/tickets/${ticketId}/attachments/${attachmentId}`,
@@ -83,7 +88,12 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
               uri: `chatflow://tickets/${ticketId}/attachments/${attachmentId}`,
               mimeType, blob: data,
             } };
-      return { content: [{ type: 'text' as const, text: JSON.stringify(metadata) }, file] };
+      const content = [{ type: 'text' as const, text: JSON.stringify(metadata) }, file];
+      if (!delivery && mimeType === 'audio/ogg') {
+        const link = await getDownloadUrl();
+        if (!link.isError) content.push(link.content[0]);
+      }
+      return { content };
     });
 
     server.registerTool('list_tickets', {

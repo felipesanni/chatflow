@@ -19,9 +19,9 @@ const NO_ACCESS_SCOPE_ID = '__chatflow_no_access__';
 function externalPermissionRequired(request: FastifyRequest): PermissionKey | null {
   const pathname = new URL(request.raw.url ?? '/', 'http://chatflow.local').pathname;
   const externalPath = pathname.replace(/^\/api\/external/, '');
-  const method = request.method.toUpperCase();
+  const method = request.method.toUpperCase() === 'HEAD' ? 'GET' : request.method.toUpperCase();
 
-  if (method === 'GET' && (/^\/tickets(?:\/[^/]+\/messages|\/[^/]+\/attachments\/[^/]+)?$/.test(externalPath) || externalPath === '/messages')) {
+  if (method === 'GET' && (/^\/tickets(?:\/[^/]+\/messages|\/[^/]+\/attachments\/[^/]+(?:\/download-url)?)?$/.test(externalPath) || /^\/attachment-downloads\/[^/]+\/[^/]+$/.test(externalPath) || externalPath === '/messages')) {
     return 'tickets.view';
   }
   if (method === 'GET' && externalPath === '/customers') return 'contacts.view';
@@ -99,9 +99,24 @@ export async function requireApiAccessToken(
     return null;
   }
 
-  const tokenHash = hashApiAccessToken(token);
+  return resolveApiAccessToken(app, request, reply, { tokenHash: hashApiAccessToken(token) }, requiredAccess, oauthChallenge);
+}
+
+// Only call after verifying a server-issued, expiring attachment grant.
+export async function requireApiAccessTokenForDownloadGrant(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply, tokenId: string) {
+  return resolveApiAccessToken(app, request, reply, { id: tokenId }, 'read');
+}
+
+async function resolveApiAccessToken(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  where: Prisma.ApiAccessTokenWhereUniqueInput,
+  requiredAccess: ApiTokenRequiredAccess,
+  oauthChallenge?: { resourceMetadataUrl: string; scope: string },
+) {
   const accessToken = await app.prisma.apiAccessToken.findUnique({
-    where: { tokenHash },
+    where,
     include: {
       createdByUser: {
         include: {
